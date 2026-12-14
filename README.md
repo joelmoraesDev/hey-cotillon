@@ -1,0 +1,87 @@
+# Tienda del cotillón
+
+Catálogo web con carrito que envía el pedido por WhatsApp, más un panel para el dueño
+(productos, imágenes, precios, stock con historial, pedidos y estadísticas de ventas).
+
+Para **Hey Cotillón!** Hecho con **React (Vite)** + **Supabase** (base de datos, login e imágenes). Hosting gratis en Netlify o Vercel.
+
+📋 Requerimientos funcionales y no funcionales: [docs/REQUERIMIENTOS.md](docs/REQUERIMIENTOS.md)
+
+📐 Modelado UML (casos de uso, clases, estados, secuencia, actividad y despliegue): [docs/UML.md](docs/UML.md)
+
+## Qué hace
+
+**Clientes (sin cuenta)**
+- Ven el catálogo con fotos y precios, filtran por categoría y buscan.
+- Arman el carrito y tocan **Enviar pedido por WhatsApp**: se abre WhatsApp (app en el celular, WhatsApp Web en la compu) con el detalle (productos, cantidades, precios, total, nombre y comentario) listo para mandar al dueño. No se paga en la web.
+- No ven el stock.
+
+**Dueño y usuarios con permiso (con login, en `/login` → `/admin`)**
+- **Productos**: alta, edición, imagen (subir/cambiar/quitar), precio, categoría, visible u oculto.
+- **Stock**: ver el stock de cada producto y registrar ventas, ingresos, devoluciones o ajustes.
+- **Pedidos**: cada envío por WhatsApp queda como pedido pendiente; al confirmarlo se descuenta el stock y cuenta como venta.
+- **Estadísticas**: ventas por día (por hora), mes (por día) o año (por mes), con gráficos de facturación/unidades y los más y menos vendidos.
+- **Sin stock**: registro de cada vez que un cliente quiso más unidades de las que había o consultó por un producto agotado (sin datos personales), con ranking y gráfico de lo que más faltó. También aparece en Estadísticas como "ventas perdidas".
+- **Historial**: trazabilidad de cada cambio de stock y de precio, con fecha.
+- **Categorías**: crear, renombrar, ordenar, ocultar.
+- **Configuración** (solo el dueño): nombre de la tienda, número de WhatsApp y permisos de usuarios.
+
+## Probarlo ya (modo demo)
+
+Sin configurar nada, la web funciona en **modo demo** con productos y ventas de ejemplo guardados en el navegador.
+Para entrar al panel: cualquier email y contraseña `demo`.
+
+```bash
+npm install
+npm run dev
+```
+
+Abrir http://localhost:5173
+
+## Puesta en marcha real (unos 15 minutos)
+
+1. **Crear el proyecto en Supabase**: entrar a https://supabase.com, crear cuenta y un proyecto nuevo (plan gratis, región São Paulo).
+2. **Crear las tablas**: en el proyecto, ir a *SQL Editor* → *New query*, pegar todo el contenido de `supabase/schema.sql` y tocar *Run*.
+3. **Crear el usuario del dueño**: *Authentication* → *Users* → *Add user* → *Create new user* (email y contraseña, marcar "Auto confirm").
+4. **Darle permiso de dueño**: en *SQL Editor* ejecutar (cambiando el email):
+   ```sql
+   update public.profiles set role = 'admin' where email = 'dueno@ejemplo.com';
+   ```
+5. **Registro de cuentas**: dejá activado "Allow new users to sign up" (Authentication → Sign In / Providers). Es seguro: quien crea una cuenta por su cuenta queda **sin permiso** y no puede tocar nada; solo reciben permiso los emails que el dueño autoriza desde el panel.
+6. **Conectar la web**: copiar `.env.example` como `.env` y completar con *Project Settings* → *API* (Project URL y la clave `anon` / publishable).
+7. **Publicar**: subir el código a GitHub y crear el sitio en Netlify o Vercel apuntando al repo.
+   - Comando de build: `npm run build` · Carpeta: `dist`
+   - Variables de entorno: `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`
+8. Entrar a `/login` (se escribe a mano al final del link: la tienda no muestra ningún acceso al panel a los clientes) con el usuario del dueño → **Configuración** → cargar el número de WhatsApp (ej. `5491112345678`) y el nombre de la tienda. Después crear categorías y productos.
+
+### Sumar a alguien con permiso
+En el panel → **Configuración** → *Usuarios y permisos*: escribir su email, elegir el permiso y tocar **Dar permiso**.
+- Si esa persona ya tiene cuenta, el permiso se aplica al instante.
+- Si no, queda autorizada: entra a `/login` → "Crear cuenta" con ese mismo email y recibe el permiso sola.
+- Para sacarle el permiso, elegir "Sin permiso" en la lista. Nadie puede cambiar su propio permiso (así el dueño no se queda afuera por error).
+
+### Cambiar el email o la contraseña
+En **Configuración** → *Mi cuenta*. Para el email, Supabase manda un correo de confirmación y el cambio se aplica al confirmarlo.
+
+## Cómo se registran las ventas
+
+- **Venta por WhatsApp**: el pedido queda pendiente en **Pedidos**. Si el cliente termina llevando menos, más u otra cosa, se toca *Modificar* (cambiar cantidades, quitar o agregar productos; queda guardado lo que pidió originalmente). Cuando se concreta, se toca *Confirmar venta* y se descuenta exactamente lo que quedó en el pedido.
+- **Corrección manual**: el stock siempre se puede ajustar a mano en **Stock** (venta, ingreso, devolución o ajuste), y cada cambio queda en el historial.
+- **Venta en el local**: en **Stock** → *− Venta* sobre el producto.
+- Las dos cuentan en las estadísticas con el precio de ese momento.
+- *Ingreso*, *Devolución* y *Ajuste* cambian el stock pero no cuentan como venta.
+
+## Estructura
+
+```
+supabase/schema.sql   tablas, seguridad (RLS), triggers de historial y funciones de estadísticas
+src/lib/api.js        acceso a Supabase (o al modo demo si no hay .env)
+src/lib/demo.js       modo demo en el navegador
+src/pages/            catálogo, carrito, login
+src/admin/            panel del dueño
+```
+
+## Seguridad
+- Las reglas de la base (RLS) hacen que solo usuarios con permiso puedan modificar datos o ver stock, ventas e historial, aunque alguien manipule la web.
+- Los precios de los pedidos se toman de la base, no del navegador.
+- La clave `anon` de Supabase es pública por diseño; nunca pongas la clave `service_role` en la web.
