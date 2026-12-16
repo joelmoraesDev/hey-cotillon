@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api.js'
 import { useCart } from '../lib/cart.jsx'
 import { useSettings } from '../lib/settings.jsx'
-import { formatMoney } from '../lib/format.js'
+import { activePresentations, formatMoney } from '../lib/format.js'
 import { useNavigate } from 'react-router-dom'
 import { useSendOrder } from '../lib/useSendOrder.js'
 
@@ -16,6 +16,7 @@ export default function Catalog() {
   const [error, setError] = useState('')
   const [added, setAdded] = useState(null)
   const [limitHit, setLimitHit] = useState(null)
+  const [selected, setSelected] = useState({}) // presentación elegida por producto
   const sender = useSendOrder()
   const navigate = useNavigate()
 
@@ -57,8 +58,8 @@ export default function Catalog() {
 
   const usedCategories = categories.filter((c) => products?.some((p) => p.category_id === c.id))
 
-  function addToCart(p) {
-    if (!cart.add(p, 1)) { setLimitHit(p.id); setAdded(null); cart.addQuery(p, cart.qtyOf(p.id) + 1, false); return }
+  function addToCart(p, pres) {
+    if (!cart.add(p, pres, 1)) { setLimitHit(p.id); setAdded(null); cart.addQuery(p, cart.unitsOf(p.id) + pres.quantity, false); return }
     setAdded(p.id)
     setTimeout(() => setAdded((cur) => (cur === p.id ? null : cur)), 1200)
   }
@@ -86,10 +87,13 @@ export default function Catalog() {
       {visible.length === 0 && <p className="muted">No hay productos para mostrar.</p>}
       <div className="grid">
         {visible.map((p) => {
-          const inCart = cart.qtyOf(p.id)
           const available = cart.limitOf(p.id)
-          const soldOut = available <= 0
-          const atMax = !soldOut && inCart >= available
+          // Solo se ofrecen las presentaciones que alcanzan con el stock
+          const options = activePresentations(p).filter((x) => x.quantity <= available)
+          const soldOut = options.length === 0
+          const pres = options.find((x) => x.id === selected[p.id]) || options[0] || activePresentations(p)[0]
+          const inCart = cart.itemsOf(p.id)
+          const atMax = !soldOut && pres && !cart.canAdd(p.id, pres)
           return (
             <article key={p.id} className={soldOut ? 'card product sold-out' : 'card product'}>
               <div className="product-img">
@@ -99,19 +103,34 @@ export default function Catalog() {
               <div className="product-body">
                 <h3>{p.name}</h3>
                 {p.description && <p className="muted small">{p.description}</p>}
+                {options.length > 1 && (
+                  <div className="pres-chips" role="radiogroup" aria-label="Presentación">
+                    {options.map((x) => (
+                      <button key={x.id} role="radio" aria-checked={x.id === pres.id}
+                        className={x.id === pres.id ? 'pres-chip active' : 'pres-chip'}
+                        onClick={() => { setSelected({ ...selected, [p.id]: x.id }); setLimitHit(null) }}>
+                        {x.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {options.length === 1 && !/^unidad$/i.test(pres.name.trim()) && <p className="small pres-single">{pres.name}</p>}
                 <div className="product-foot">
-                  <strong className="price">{formatMoney(p.price)}</strong>
+                  <div className="price-box">
+                    <strong className="price">{pres ? formatMoney(pres.price) : '—'}</strong>
+                    {pres && pres.quantity > 1 && <span className="small muted">{formatMoney(pres.price / pres.quantity)} c/u</span>}
+                  </div>
                   {soldOut
                     ? (cart.hasQuery(p.id)
                       ? <span className="tag ok center">✓ Consulta agregada a tu pedido</span>
                       : <button className="btn small stock-query" onClick={() => cart.addQuery(p, 1, true)}>🔔 Consultar cuándo hay</button>)
                     : (
-                      <button className={atMax ? 'btn' : 'btn primary'} onClick={() => addToCart(p)}>
+                      <button className={atMax ? 'btn' : 'btn primary'} onClick={() => addToCart(p, pres)}>
                         {added === p.id ? '¡Agregado!' : 'Agregar'}
                       </button>
                     )}
                 </div>
-                {inCart > 0 && <p className="small in-cart">En el carrito: {inCart}</p>}
+                {inCart.length > 0 && <p className="small in-cart">En el carrito: {inCart.map((i) => `${i.quantity} × ${i.presentation || 'Unidad'}`).join(' · ')}</p>}
                 {atMax && limitHit === p.id && <QueryBox title="🎈 ¡Ya tenés todas las unidades que nos quedan!" linkText="¿Necesitás más? Consultanos" />}
                 {soldOut && cart.hasQuery(p.id) && <QueryBox title="🔔 Este producto está sin stock." linkText="¿Querés saber cuándo vuelve? Consultanos" />}
               </div>

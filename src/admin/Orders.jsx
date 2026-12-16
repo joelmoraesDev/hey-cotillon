@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api.js'
-import { formatDateTime, formatMoney } from '../lib/format.js'
+import { activePresentations, formatDateTime, formatMoney, itemLabel } from '../lib/format.js'
 import Modal from './Modal.jsx'
 
 // Editor de un pedido pendiente: el cliente termina llevando menos, más u otra cosa
@@ -13,14 +13,17 @@ function OrderEditor({ order, onClose, onSaved }) {
   const [error, setError] = useState('')
   useEffect(() => { api.listProducts().then(setProducts) }, [])
 
-  const setQty = (id, q) => setLines(lines.map((l) => (l.product_id === id ? { ...l, quantity: Math.max(0, q) } : l)))
+  const lineKey = (l) => `${l.product_id}:${l.presentation_id ?? ''}`
+  const setQty = (key, q) => setLines(lines.map((l) => (lineKey(l) === key ? { ...l, quantity: Math.max(0, q) } : l)))
   const total = lines.reduce((s, l) => s + l.price * l.quantity, 0)
-  const available = products.filter((p) => !lines.some((l) => l.product_id === p.id))
+  // Opciones para agregar: cada producto en cada presentación que todavía no está en el pedido
+  const available = products.filter((p) => p.active).flatMap((p) => activePresentations(p).map((x) => ({ p, x, key: `${p.id}:${x.id}` })))
+    .filter((o) => !lines.some((l) => lineKey(l) === o.key))
 
   function add() {
-    const p = products.find((x) => String(x.id) === toAdd)
-    if (!p) return
-    setLines([...lines, { product_id: p.id, name: p.name, price: Number(p.price), quantity: 1 }])
+    const o = available.find((a) => a.key === toAdd)
+    if (!o) return
+    setLines([...lines, { product_id: o.p.id, name: o.p.name, presentation_id: o.x.id, presentation: o.x.name, units: o.x.quantity, price: Number(o.x.price), quantity: 1 }])
     setToAdd('')
   }
 
@@ -44,19 +47,19 @@ function OrderEditor({ order, onClose, onSaved }) {
           <thead><tr><th>Producto</th><th className="num">Precio</th><th>Cantidad</th><th className="num">Subtotal</th><th></th></tr></thead>
           <tbody>
             {lines.map((l) => (
-              <tr key={l.product_id} className={l.quantity === 0 ? 'removed' : ''}>
-                <td>{l.name}</td>
+              <tr key={lineKey(l)} className={l.quantity === 0 ? 'removed' : ''}>
+                <td>{itemLabel(l)}</td>
                 <td className="num">{formatMoney(l.price)}</td>
                 <td>
                   <div className="qty">
-                    <button type="button" onClick={() => setQty(l.product_id, l.quantity - 1)}>−</button>
-                    <input type="number" min="0" value={l.quantity} onChange={(e) => setQty(l.product_id, parseInt(e.target.value, 10) || 0)} />
-                    <button type="button" onClick={() => setQty(l.product_id, l.quantity + 1)}>+</button>
+                    <button type="button" onClick={() => setQty(lineKey(l), l.quantity - 1)}>−</button>
+                    <input type="number" min="0" value={l.quantity} onChange={(e) => setQty(lineKey(l), parseInt(e.target.value, 10) || 0)} />
+                    <button type="button" onClick={() => setQty(lineKey(l), l.quantity + 1)}>+</button>
                   </div>
                 </td>
                 <td className="num">{formatMoney(l.price * l.quantity)}</td>
                 <td>{l.quantity > 0
-                  ? <button className="btn small ghost danger" onClick={() => setQty(l.product_id, 0)}>Quitar</button>
+                  ? <button className="btn small ghost danger" onClick={() => setQty(lineKey(l), 0)}>Quitar</button>
                   : <span className="tag">Quitado</span>}</td>
               </tr>
             ))}
@@ -66,7 +69,7 @@ function OrderEditor({ order, onClose, onSaved }) {
       <div className="toolbar" style={{ marginTop: 12 }}>
         <select value={toAdd} onChange={(e) => setToAdd(e.target.value)}>
           <option value="">Agregar otro producto…</option>
-          {available.map((p) => <option key={p.id} value={p.id}>{p.name} ({formatMoney(p.price)})</option>)}
+          {available.map((o) => <option key={o.key} value={o.key}>{itemLabel({ name: o.p.name, presentation: o.x.name, units: o.x.quantity })} ({formatMoney(o.x.price)})</option>)}
         </select>
         <button className="btn small" onClick={add} disabled={!toAdd}>Agregar</button>
       </div>
@@ -129,7 +132,7 @@ export default function Orders() {
               {o.customer_note && <div className="small">💬 {o.customer_note}</div>}
               <ul className="order-items">
                 {o.items.map((i) => (
-                  <li key={i.product_id}><span>{i.quantity} × {i.name}</span><span>{formatMoney(i.subtotal)}</span></li>
+                  <li key={`${i.product_id}:${i.presentation_id ?? ''}`}><span>{i.quantity} × {itemLabel(i)}</span><span>{formatMoney(i.subtotal)}</span></li>
                 ))}
               </ul>
               <div className="total-row"><span>Total</span><strong>{formatMoney(o.total)}</strong></div>
@@ -139,7 +142,7 @@ export default function Orders() {
                   {o.edit_note && <div className="muted">Motivo: {o.edit_note}</div>}
                   <ul className="order-items muted">
                     {o.original_items.map((i) => (
-                      <li key={i.product_id}><span>{i.quantity} × {i.name}</span><span>{formatMoney(i.subtotal)}</span></li>
+                      <li key={`${i.product_id}:${i.presentation_id ?? ''}`}><span>{i.quantity} × {itemLabel(i)}</span><span>{formatMoney(i.subtotal)}</span></li>
                     ))}
                   </ul>
                 </details>

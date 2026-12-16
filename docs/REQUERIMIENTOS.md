@@ -54,7 +54,7 @@ El negocio vendía por WhatsApp y mostraba los productos con fotos sueltas. El o
 
 ### 2.3 Productos y categorías (panel)
 
-- **RF-15** Alta, edición y ocultamiento de productos: nombre, descripción, categoría, precio, imagen y visibilidad.
+- **RF-15** Alta, edición y ocultamiento de productos: nombre, descripción, categoría, imagen, visibilidad, **costo de compra** y **presentaciones de venta** con su precio (ver 2.9).
 - **RF-16** Subir, cambiar y quitar la imagen de un producto. Las imágenes se comprimen antes de subirlas.
 - **RF-17** Crear, renombrar, ordenar y ocultar categorías.
 - **RF-18** Un producto con historial (ventas, movimientos o cambios de precio) no se puede borrar; solo se oculta, para no perder trazabilidad.
@@ -70,11 +70,12 @@ El negocio vendía por WhatsApp y mostraba los productos con fotos sueltas. El o
   - tipo de movimiento;
   - cantidad;
   - stock antes y después;
-  - precio;
+  - precio de venta y **costo por unidad** de ese momento;
+  - presentación vendida (si corresponde);
   - motivo;
   - pedido asociado;
   - fecha y usuario que lo hizo.
-- **RF-21** Cada cambio de precio queda en un historial con precio anterior, precio nuevo, variación porcentual, fecha y usuario.
+- **RF-21** Cada cambio de precio queda en un historial con presentación, precio anterior, precio nuevo, variación porcentual, fecha y usuario. Cada cambio de costo queda en un historial aparte (ver RF-46).
 - **RF-22** El historial no se puede editar ni borrar, ni siquiera el dueño.
 - **RF-23** El stock nunca puede quedar negativo.
 
@@ -92,7 +93,7 @@ El negocio vendía por WhatsApp y mostraba los productos con fotos sueltas. El o
 
 ### 2.6 Estadísticas
 
-- **RF-29** Ventas por **día** (por hora), **mes** (por día) o **año** (por mes), con gráficos de facturación y de unidades.
+- **RF-29** Ventas por **día** (por hora), **mes** (por día) o **año** (por mes), con gráficos de facturación, **ganancia** y unidades (ver RF-49).
 - **RF-30** Ranking de productos **más vendidos** y **menos vendidos**, incluidos los que no se vendieron nada.
 - **RF-31** Cuentan los pedidos confirmados y las ventas en el local. Las devoluciones restan; los pedidos cancelados no cuentan.
 
@@ -115,6 +116,44 @@ El negocio vendía por WhatsApp y mostraba los productos con fotos sueltas. El o
 - **RF-37** Nadie puede cambiar su propio permiso, así el dueño no se queda afuera por error.
 - **RF-38** Cada usuario puede cambiar su email y su contraseña.
 
+### 2.9 Presentaciones, costos y ganancia
+
+Pedido por el negocio: saber a qué precio entra la mercadería, qué % le suman para vender y qué % de ganancia les queda; y poder fraccionar lo que compran (ej. vasos que vienen x1.000 y se venden sueltos o x20, globos sueltos o en bolsa).
+
+**Unidad de stock y unidad de compra**
+
+- **RF-39** El stock de cada producto se lleva siempre en la **unidad más chica** que se vende (1 vaso, 1 globo).
+- **RF-40** Cada producto tiene una **unidad de compra** opcional: nombre (ej. "Caja x1.000"), cuántas unidades trae y cuánto cuesta. El sistema calcula el **costo por unidad** (ej. $15.000 / 1.000 = $15).
+
+**Presentaciones de venta**
+
+- **RF-41** Cada producto tiene **una o más presentaciones**: nombre, cuántas unidades descuenta y precio. Ej.: "Unidad" (1 vaso, $25) y "Pack x20" (20 vasos, $400). Un producto que no se fracciona tiene una sola presentación.
+- **RF-42** Todas las presentaciones comparten el mismo stock: vender un "Pack x20" descuenta 20 unidades.
+- **RF-43** Para cada presentación se ve y se puede editar:
+  - el **recargo** (% sobre el costo): al cargarlo, el precio se calcula solo;
+  - el **precio de venta**: al cambiarlo a mano, el recargo se recalcula;
+  - la **ganancia** por venta en $ y el **margen** (% de ganancia sobre el precio de venta).
+  Ejemplo: costo $15 por vaso, Pack x20 cuesta $300; con 33,3% de recargo se vende a $400; ganancia $100; margen 25%.
+- **RF-44** Una presentación que ya se vendió no se borra: se oculta.
+
+**Catálogo, carrito y WhatsApp**
+
+- **RF-45** En el catálogo el cliente elige la presentación y ve su precio (y el precio por unidad en los packs). Solo se ofrecen las presentaciones que alcanzan con el stock disponible. El carrito, el pedido y el mensaje de WhatsApp indican la presentación (ej. "2 x Vasos descartables (Pack x20)"). Los clientes nunca ven costos, recargos ni ganancias.
+
+**Ingreso de mercadería con costo**
+
+- **RF-46** El ingreso de mercadería se carga en la unidad de compra y/o en unidades sueltas (ej. "2 cajas" → +2.000 vasos). Se puede cargar el **costo nuevo** de la unidad de compra y elegir entre:
+  - **mantener el recargo**: todos los precios de venta se actualizan en la misma proporción que el costo;
+  - **no tocar los precios**: baja el margen.
+  Cada cambio de costo queda en un **historial de costos** (costo anterior, costo nuevo, variación, motivo, fecha y usuario) y cada cambio de precio que genere, en el historial de precios.
+- **RF-47** La venta manual en el local también se registra por presentación (ej. "1 Pack x20").
+
+**Ganancia en las estadísticas**
+
+- **RF-48** Cada venta guarda el **costo por unidad del momento**, así la ganancia de ventas pasadas no cambia aunque después suba el costo.
+- **RF-49** Estadísticas muestra para el período: facturación, **costo de lo vendido**, **ganancia** y **margen %**; gráfico de ganancia por día/mes/año; y en el detalle por producto: unidades, facturación, costo, ganancia y margen.
+- **RF-50** Las ventas de productos sin costo cargado (o anteriores a cargar costos) no entran en el cálculo de ganancia, y la pantalla avisa cuánto se facturó sin costo.
+
 ---
 
 ## 3. Requerimientos no funcionales
@@ -124,19 +163,20 @@ El negocio vendía por WhatsApp y mostraba los productos con fotos sueltas. El o
 - **RNF-01** Toda la seguridad se aplica en la base de datos con **Row Level Security**, no solo en la interfaz.
   Un visitante anónimo no puede:
   - ver el stock, los pedidos, el historial o las estadísticas;
-  - modificar precios, stock o productos.
+  - modificar precios, stock o productos;
+  - ver costos, recargos, ganancias ni el historial de costos (columnas de costo ocultas por permisos de columna).
 - **RNF-02** La columna `stock` está oculta para usuarios anónimos mediante permisos por columna. La disponibilidad se consulta con una función que solo informa cuánto se puede agregar.
 - **RNF-03** Las operaciones críticas se hacen con funciones `security definer` que validan permisos y reglas de negocio de forma atómica:
   - crear, modificar, confirmar y cancelar pedidos;
-  - registrar movimientos de stock.
-- **RNF-04** El pedido se crea con los precios de la base de datos, no con los que envía el navegador.
+  - registrar movimientos de stock e ingresos de mercadería con costo.
+- **RNF-04** El pedido se crea con los precios de cada presentación tomados de la base de datos, no con los que envía el navegador, y se valida que el total de unidades de todas las presentaciones de un producto no supere el stock.
 - **RNF-05** Quien crea una cuenta por su cuenta queda sin permisos hasta que el dueño lo autorice.
 - **RNF-06** El registro de demanda tiene límite de frecuencia para evitar abuso.
 - **RNF-07** En el frontend solo se usa la clave pública (publishable/anon). Las claves secretas nunca van al código.
 
 ### Integridad y trazabilidad
 
-- **RNF-08** El historial de stock y de precios se genera con **triggers** de la base. No depende de que la interfaz lo registre.
+- **RNF-08** El historial de stock, de precios y de costos se genera con **triggers** de la base. No depende de que la interfaz lo registre.
 - **RNF-09** Restricción `CHECK (stock >= 0)` y validación en triggers y en la interfaz.
 - **RNF-10** La suma de los movimientos de un producto coincide siempre con su stock actual.
 - **RNF-11** El script `schema.sql` es **idempotente**: se puede volver a correr sin perder datos.
@@ -162,7 +202,10 @@ El negocio vendía por WhatsApp y mostraba los productos con fotos sueltas. El o
   - el ciclo de vida de los pedidos;
   - el stock negativo;
   - la inmutabilidad del historial y las estadísticas.
-- **RNF-21** La interfaz se probó end-to-end con Playwright en PC, tablet y celular.
+  
+  La actualización de presentaciones y costos sumó **55 pruebas** sobre PostgreSQL 16 (migración de una base con datos, presentaciones, stock compartido, ingresos con costo, recargo, ganancia, permisos e historial).
+- **RNF-21** La interfaz se probó end-to-end con Playwright en PC, tablet y celular. La actualización de presentaciones y costos sumó **36 pruebas** end-to-end (catálogo, carrito, mensaje de WhatsApp, productos, ingreso, pedidos, historial, estadísticas y celular).
+- **RNF-22** La actualización de la base es compatible hacia atrás: los productos existentes quedan con la presentación "Unidad" y los pedidos pendientes anteriores se pueden confirmar igual.
 
 ---
 
@@ -182,6 +225,8 @@ El proyecto se construyó de forma iterativa con el cliente. Estos fueron los pe
 | 8 | Testeo final de lógica y trazabilidad | Stock nunca negativo, confirmación bloqueada sin stock, usuario en el historial, productos con historial no se borran, devoluciones restan ventas |
 | 9 | Ocultar el acceso del dueño a los clientes | Se quitó el link; se entra por `/login` |
 | 10 | Panel cómodo en el celular | Menú compacto en grilla |
+| 11 | Saber el costo de la mercadería, el % de recargo y la ganancia | Costo por unidad de compra, recargo y margen por presentación, historial de costos y ganancia en estadísticas |
+| 12 | Fraccionar lo que se compra (vasos x1.000, globos sueltos) | Presentaciones de venta con stock compartido en la unidad más chica |
 
 ---
 

@@ -38,7 +38,7 @@ export function useSendOrder() {
       }
       const text = buildWhatsAppText({
         storeName: settings.store_name, orderId: order?.id,
-        items: order ? order.items.map((i) => ({ name: i.name, price: Number(i.price), quantity: i.quantity })) : [],
+        items: order ? order.items.map((i) => ({ name: i.name, presentation: i.presentation, units: i.units, price: Number(i.price), quantity: i.quantity })) : [],
         total: order?.total || 0, customerName: name, note, queries,
       })
       const link = whatsappLink(settings.whatsapp_number, text)

@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api } from '../lib/api.js'
-import { formatMoney } from '../lib/format.js'
+import { formatMoney, formatPct, formatUnits } from '../lib/format.js'
 import { Link } from 'react-router-dom'
 import { DemandChart } from './Demand.jsx'
 
 const BAR = '#e0472f'
 const BAR_LOW = '#868e96'
+const BAR_PROFIT = '#2b8a3e'
+const METRIC_LABEL = { revenue: 'Facturación', profit: 'Ganancia', units: 'Unidades vendidas' }
 const AXIS = { fontSize: 12, fill: '#6b6f76' }
 const pad = (n) => String(n).padStart(2, '0')
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
@@ -41,8 +43,9 @@ function ChartTooltip({ active, payload, label, metric }) {
   return (
     <div className="chart-tip">
       <div className="muted small">{r.fullLabel || label}</div>
-      <div><b>{metric === 'revenue' ? formatMoney(r.revenue) : `${r.units} u.`}</b></div>
-      <div className="small muted">{metric === 'revenue' ? `${r.units} unidades` : formatMoney(r.revenue)}</div>
+      <div><b>{metric === 'units' ? `${formatUnits(r.units)} u.` : formatMoney(r[metric])}</b>{metric === 'profit' && <span className="small muted"> ganancia</span>}</div>
+      <div className="small muted">{metric === 'units' ? formatMoney(r.revenue) : `${formatUnits(r.units)} unidades`}</div>
+      {metric !== 'profit' && r.profit != null && <div className="small muted">Ganancia {formatMoney(r.profit)}</div>}
     </div>
   )
 }
@@ -84,8 +87,13 @@ export default function Stats() {
         const filled = range.keys.map(([k, short]) => ({
           label: short, fullLabel: k,
           units: Number(byKey.get(k)?.units || 0), revenue: Number(byKey.get(k)?.revenue || 0),
-        }))
-        setData({ series: filled, demand: demand.map((d) => ({ ...d, events: Number(d.events), queries: Number(d.queries) })), ranking: ranking.map((r) => ({ ...r, units: Number(r.units), revenue: Number(r.revenue) })) })
+          cost: Number(byKey.get(k)?.cost || 0), revenueCosted: Number(byKey.get(k)?.revenue_costed || 0),
+        })).map((r) => ({ ...r, profit: r.revenueCosted - r.cost }))
+        setData({ series: filled, demand: demand.map((d) => ({ ...d, events: Number(d.events), queries: Number(d.queries) })), ranking: ranking.map((r) => {
+          const cost = Number(r.cost || 0), revenueCosted = Number(r.revenue_costed || 0)
+          return { ...r, units: Number(r.units), revenue: Number(r.revenue), cost, revenueCosted, profit: revenueCosted - cost,
+            margin: revenueCosted > 0 ? ((revenueCosted - cost) / revenueCosted) * 100 : null }
+        }) })
       })
       .catch((e) => setError(e.message))
   }, [range])
@@ -96,7 +104,10 @@ export default function Stats() {
     const units = data.series.reduce((s, r) => s + r.units, 0)
     const best = data.series.reduce((b, r) => (r.revenue > (b?.revenue || 0) ? r : b), null)
     const sold = data.ranking.filter((r) => r.units > 0).length
-    return { revenue, units, best, sold }
+    const cost = data.series.reduce((s, r) => s + r.cost, 0)
+    const revenueCosted = data.series.reduce((s, r) => s + r.revenueCosted, 0)
+    const profit = revenueCosted - cost
+    return { revenue, units, best, sold, cost, profit, margin: revenueCosted > 0 ? (profit / revenueCosted) * 100 : null, uncosted: revenue - revenueCosted }
   }, [data])
 
   const top = data?.ranking.filter((r) => r.units > 0).slice(0, 10) || []
@@ -119,22 +130,29 @@ export default function Stats() {
         )}
         <span className="muted small">Ventas de {range.label}</span>
       </div>
-      <p className="small muted">Cuentan como ventas los pedidos confirmados y las ventas cargadas en Stock. Las devoluciones de clientes se restan.</p>
+      <p className="small muted">Cuentan como ventas los pedidos confirmados y las ventas cargadas en Stock. Las devoluciones de clientes se restan. Las unidades se cuentan sueltas (un Pack x20 son 20). La ganancia usa el costo de cada venta en su momento.</p>
       {error && <p className="error">{error}</p>}
       {!data ? <p className="muted">Cargando…</p> : (
         <>
-          <div className="kpis">
+          <div className="kpis kpis-6">
             <div className="kpi"><span>Facturación</span><strong>{formatMoney(totals.revenue)}</strong></div>
-            <div className="kpi"><span>Unidades vendidas</span><strong>{totals.units}</strong></div>
-            <div className="kpi"><span>Productos distintos vendidos</span><strong>{totals.sold}</strong></div>
+            <div className="kpi"><span>Costo de lo vendido</span><strong>{formatMoney(totals.cost)}</strong></div>
+            <div className="kpi"><span>Ganancia</span><strong className={totals.profit < 0 ? 'danger' : 'ok-text'}>{formatMoney(totals.profit)}</strong></div>
+            <div className="kpi"><span>Margen (ganancia / venta)</span><strong>{formatPct(totals.margin)}</strong></div>
+            <div className="kpi"><span>Unidades vendidas</span><strong>{formatUnits(totals.units)}</strong></div>
             <div className="kpi"><span>Mejor {mode === 'day' ? 'hora' : mode === 'month' ? 'día' : 'mes'}</span><strong>{totals.best ? totals.best.label : '—'}</strong></div>
           </div>
 
+          {totals.uncosted > 0.5 && (
+            <p className="notice small">⚠️ {formatMoney(totals.uncosted)} de ventas no tienen costo cargado (productos sin costo o ventas anteriores a cargar los costos): no entran en el costo, la ganancia ni el margen.</p>
+          )}
+
           <section className="card chart-card">
             <div className="chart-head">
-              <h2>{metric === 'revenue' ? 'Facturación' : 'Unidades vendidas'} por {mode === 'day' ? 'hora' : mode === 'month' ? 'día' : 'mes'}</h2>
+              <h2>{METRIC_LABEL[metric]} por {mode === 'day' ? 'hora' : mode === 'month' ? 'día' : 'mes'}</h2>
               <div className="chips">
                 <button className={metric === 'revenue' ? 'chip active' : 'chip'} onClick={() => setMetric('revenue')}>$</button>
+                <button className={metric === 'profit' ? 'chip active' : 'chip'} onClick={() => setMetric('profit')}>Ganancia</button>
                 <button className={metric === 'units' ? 'chip active' : 'chip'} onClick={() => setMetric('units')}>Unidades</button>
               </div>
             </div>
@@ -142,10 +160,10 @@ export default function Stats() {
               <BarChart data={data.series} margin={{ left: 8, right: 8, top: 8, bottom: 0 }} barCategoryGap={2}>
                 <CartesianGrid vertical={false} stroke="#eceef0" />
                 <XAxis dataKey="label" tick={AXIS} axisLine={{ stroke: '#d0d4d9' }} tickLine={false} interval="preserveStartEnd" minTickGap={8} />
-                <YAxis tick={AXIS} axisLine={false} tickLine={false} width={metric === 'revenue' ? 80 : 40} allowDecimals={false}
-                  tickFormatter={(v) => (metric === 'revenue' ? formatMoney(v).replace(/,00$/, '') : v)} />
+                <YAxis tick={AXIS} axisLine={false} tickLine={false} width={metric === 'units' ? 40 : 80} allowDecimals={false}
+                  tickFormatter={(v) => (metric === 'units' ? v : formatMoney(v).replace(/,00$/, ''))} />
                 <Tooltip cursor={{ fill: 'rgba(0,0,0,0.04)' }} content={<ChartTooltip metric={metric} />} />
-                <Bar dataKey={metric} fill={BAR} radius={[4, 4, 0, 0]} maxBarSize={40} />
+                <Bar dataKey={metric} fill={metric === 'profit' ? BAR_PROFIT : BAR} radius={[4, 4, 0, 0]} maxBarSize={40} />
               </BarChart>
             </ResponsiveContainer>
           </section>
@@ -174,12 +192,16 @@ export default function Stats() {
             <h2>Detalle por producto</h2>
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>#</th><th>Producto</th><th>Categoría</th><th className="num">Unidades</th><th className="num">Facturación</th><th className="num">Stock actual</th></tr></thead>
+                <thead><tr><th>#</th><th>Producto</th><th>Categoría</th><th className="num">Unidades</th><th className="num">Facturación</th><th className="num">Costo</th><th className="num">Ganancia</th><th className="num">Margen</th><th className="num">Stock actual</th></tr></thead>
                 <tbody>
                   {data.ranking.map((r, i) => (
                     <tr key={r.product_id}>
                       <td>{i + 1}</td><td>{r.name}</td><td>{r.category || '—'}</td>
-                      <td className="num">{r.units}</td><td className="num">{formatMoney(r.revenue)}</td><td className="num">{r.stock}</td>
+                      <td className="num">{formatUnits(r.units)}</td><td className="num">{formatMoney(r.revenue)}</td>
+                      <td className="num">{r.revenueCosted ? formatMoney(r.cost) : '—'}</td>
+                      <td className={r.profit < 0 ? 'num danger' : 'num'}>{r.revenueCosted ? formatMoney(r.profit) : '—'}</td>
+                      <td className="num">{formatPct(r.margin)}</td>
+                      <td className="num">{formatUnits(r.stock)}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -160,6 +160,65 @@ create index if not exists stock_demand_idx on public.stock_demand(created_at, p
 alter table public.price_history add column if not exists actor text;
 alter table public.stock_movements add column if not exists actor text;
 
+-- ---------- Costos y presentaciones de venta ----------
+-- El stock se lleva en la unidad más chica (1 vaso, 1 globo).
+-- Unidad de compra: cómo lo compra el negocio (ej. "Caja x1.000" a $15.000 → costo por unidad $15).
+alter table public.products add column if not exists purchase_name text not null default '';
+alter table public.products add column if not exists purchase_qty int not null default 1 check (purchase_qty >= 1);
+alter table public.products add column if not exists purchase_cost numeric(12,2) check (purchase_cost >= 0);
+alter table public.products add column if not exists cost numeric(14,4)
+  generated always as (round(purchase_cost / purchase_qty, 4)) stored;
+
+-- Presentaciones de venta: comparten el stock del producto (un "Pack x20" descuenta 20 unidades)
+create table if not exists public.product_presentations (
+  id bigint generated always as identity primary key,
+  product_id bigint not null references public.products(id) on delete cascade,
+  name text not null check (length(trim(name)) > 0),
+  quantity int not null default 1 check (quantity >= 1),
+  price numeric(12,2) not null default 0 check (price >= 0),
+  active boolean not null default true,
+  sort_order int not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists product_presentations_product_idx on public.product_presentations(product_id);
+
+-- Los productos que ya existían quedan con una sola presentación "Unidad" a su precio actual
+insert into public.product_presentations (product_id, name, quantity, price)
+  select p.id, 'Unidad', 1, p.price from public.products p
+  where not exists (select 1 from public.product_presentations x where x.product_id = p.id);
+
+-- Historial de precios por presentación
+alter table public.price_history add column if not exists presentation_id bigint
+  references public.product_presentations(id) on delete set null;
+alter table public.price_history add column if not exists presentation_name text;
+
+-- Historial de costos
+create table if not exists public.cost_history (
+  id bigint generated always as identity primary key,
+  product_id bigint not null references public.products(id) on delete cascade,
+  old_cost numeric(14,4),          -- costo por unidad
+  new_cost numeric(14,4),
+  purchase_name text not null default '',
+  purchase_qty int not null default 1,
+  old_purchase_cost numeric(12,2), -- costo de la unidad de compra
+  new_purchase_cost numeric(12,2),
+  note text not null default '',
+  changed_by uuid references auth.users(id) on delete set null,
+  actor text,
+  changed_at timestamptz not null default now()
+);
+create index if not exists cost_history_product_idx on public.cost_history(product_id, changed_at desc);
+
+-- Cada movimiento guarda el precio y el costo por unidad del momento (para calcular la ganancia)
+do $$ begin
+  if (select numeric_scale from information_schema.columns
+      where table_schema = 'public' and table_name = 'stock_movements' and column_name = 'unit_price') <> 4 then
+    alter table public.stock_movements alter column unit_price type numeric(14,4);
+  end if;
+end $$;
+alter table public.stock_movements add column if not exists unit_cost numeric(14,4);
+alter table public.stock_movements add column if not exists presentation_name text;
+
 -- El stock nunca puede quedar negativo
 do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'products_stock_no_negativo') then
@@ -181,13 +240,27 @@ declare
   v_type text := coalesce(nullif(current_setting('app.movement_type', true), ''), 'ajuste');
   v_note text := coalesce(current_setting('app.movement_note', true), '');
   v_order bigint := nullif(current_setting('app.movement_order', true), '')::bigint;
+  v_pres text := nullif(current_setting('app.movement_presentation', true), '');
+  v_price numeric := nullif(current_setting('app.movement_price', true), '')::numeric;
+  -- en un trigger BEFORE la columna generada "cost" todavía no está calculada
+  v_cost numeric(14,4) := round(new.purchase_cost / new.purchase_qty, 4);
+  v_old_cost numeric(14,4);
 begin
+  -- Precio por unidad de referencia: el de la presentación más chica
+  if v_price is null then
+    select round(x.price / x.quantity, 4) into v_price from product_presentations x
+      where x.product_id = new.id and x.active order by x.quantity, x.sort_order, x.id limit 1;
+    v_price := coalesce(v_price, new.price);
+  end if;
+
   if tg_op = 'INSERT' then
-    insert into price_history (product_id, old_price, new_price, changed_by, actor)
-      values (new.id, null, new.price, auth.uid(), current_actor());
+    if v_cost is not null then
+      insert into cost_history (product_id, old_cost, new_cost, purchase_name, purchase_qty, old_purchase_cost, new_purchase_cost, note, changed_by, actor)
+        values (new.id, null, v_cost, new.purchase_name, new.purchase_qty, null, new.purchase_cost, 'Alta del producto', auth.uid(), current_actor());
+    end if;
     if new.stock <> 0 then
-      insert into stock_movements (product_id, type, quantity, stock_before, stock_after, unit_price, note, created_by, actor)
-        values (new.id, 'alta', new.stock, 0, new.stock, new.price, 'Stock inicial', auth.uid(), current_actor());
+      insert into stock_movements (product_id, type, quantity, stock_before, stock_after, unit_price, unit_cost, note, created_by, actor)
+        values (new.id, 'alta', new.stock, 0, new.stock, v_price, v_cost, 'Stock inicial', auth.uid(), current_actor());
     end if;
     return new;
   end if;
@@ -196,15 +269,47 @@ begin
     raise exception 'No hay stock suficiente de "%": hay %, no puede quedar en %.', new.name, old.stock, new.stock;
   end if;
   new.updated_at := now();
-  if new.price is distinct from old.price then
-    insert into price_history (product_id, old_price, new_price, changed_by, actor)
-      values (new.id, old.price, new.price, auth.uid(), current_actor());
+  -- Los cambios de precio se registran por presentación (ver track_presentation_changes)
+  if new.purchase_cost is distinct from old.purchase_cost or new.purchase_qty is distinct from old.purchase_qty then
+    v_old_cost := round(old.purchase_cost / old.purchase_qty, 4);
+    insert into cost_history (product_id, old_cost, new_cost, purchase_name, purchase_qty, old_purchase_cost, new_purchase_cost, note, changed_by, actor)
+      values (new.id, v_old_cost, v_cost, new.purchase_name, new.purchase_qty, old.purchase_cost, new.purchase_cost,
+        coalesce(nullif(current_setting('app.cost_note', true), ''), 'Edición del producto'), auth.uid(), current_actor());
   end if;
   if new.stock is distinct from old.stock then
-    insert into stock_movements (product_id, type, quantity, stock_before, stock_after, unit_price, note, order_id, created_by, actor)
-      values (new.id, v_type, new.stock - old.stock, old.stock, new.stock, new.price, v_note, v_order, auth.uid(), current_actor());
+    insert into stock_movements (product_id, type, quantity, stock_before, stock_after, unit_price, unit_cost, presentation_name, note, order_id, created_by, actor)
+      values (new.id, v_type, new.stock - old.stock, old.stock, new.stock, v_price, v_cost, v_pres, v_note, v_order, auth.uid(), current_actor());
   end if;
   return new;
+end $$;
+
+-- Presentaciones: cada cambio de precio queda registrado y el precio "desde" del producto se mantiene al día
+create or replace function public.track_presentation_changes()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_pid bigint := coalesce(new.product_id, old.product_id);
+begin
+  if tg_op = 'INSERT' then
+    insert into price_history (product_id, presentation_id, presentation_name, old_price, new_price, changed_by, actor)
+      values (new.product_id, new.id, new.name, null, new.price, auth.uid(), current_actor());
+  elsif tg_op = 'UPDATE' and new.price is distinct from old.price then
+    insert into price_history (product_id, presentation_id, presentation_name, old_price, new_price, changed_by, actor)
+      values (new.product_id, new.id, new.name, old.price, new.price, auth.uid(), current_actor());
+  end if;
+  update products p set price = x.price
+    from (select price from product_presentations where product_id = v_pid and active
+          order by quantity, sort_order, id limit 1) x
+    where p.id = v_pid and p.price is distinct from x.price;
+  return null;
+end $$;
+
+-- Una presentación que ya se pidió o vendió no se borra: se oculta
+create or replace function public.protect_presentation_history()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from orders o, jsonb_array_elements(o.items) i where (i->>'presentation_id')::bigint = old.id) then
+    raise exception 'La presentación "%" ya tiene pedidos: ocultala en lugar de borrarla.', old.name;
+  end if;
+  return old;
 end $$;
 
 -- No se puede borrar un producto con historial (ventas, ingresos, ajustes, cambios de precio): se oculta
@@ -212,7 +317,8 @@ create or replace function public.protect_product_history()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if exists (select 1 from stock_movements where product_id = old.id and type <> 'alta')
-     or (select count(*) from price_history where product_id = old.id) > 1
+     or exists (select 1 from price_history where product_id = old.id and old_price is not null)
+     or exists (select 1 from cost_history where product_id = old.id and old_cost is not null)
      or exists (select 1 from orders o, jsonb_array_elements(o.items) i where (i->>'product_id')::bigint = old.id) then
     raise exception '"%" tiene historial (ventas, pedidos o cambios). Para que no se vea en el catálogo, desmarcá "Visible en el catálogo".', old.name;
   end if;
@@ -228,16 +334,25 @@ create trigger products_track_insert after insert on public.products
 drop trigger if exists products_track_update on public.products;
 create trigger products_track_update before update on public.products
   for each row execute function public.track_product_changes();
+drop trigger if exists presentations_track on public.product_presentations;
+create trigger presentations_track after insert or update or delete on public.product_presentations
+  for each row execute function public.track_presentation_changes();
+drop trigger if exists presentations_protect on public.product_presentations;
+create trigger presentations_protect before delete on public.product_presentations
+  for each row execute function public.protect_presentation_history();
 
 -- ---------- Funciones (RPC) ----------
 
--- Registrar un movimiento de stock manual (venta en el local, ingreso de mercadería, ajuste, devolución)
+-- Registrar un movimiento de stock manual (venta en el local, ingreso de mercadería, ajuste, devolución).
+-- Venta y devolución pueden indicar la presentación: p_quantity es la cantidad de esa presentación.
+drop function if exists public.register_movement(bigint, text, int, text, bigint);
 create or replace function public.register_movement(
-  p_product_id bigint, p_type text, p_quantity int, p_note text default ''
+  p_product_id bigint, p_type text, p_quantity int, p_note text default '', p_presentation_id bigint default null
 ) returns public.products language plpgsql security definer set search_path = public as $$
 declare
   v_delta int;
   v_product public.products;
+  v_pres public.product_presentations;
 begin
   if not public.is_staff() then raise exception 'Sin permiso'; end if;
   if p_quantity is null or p_quantity = 0 then raise exception 'La cantidad no puede ser 0'; end if;
@@ -249,6 +364,16 @@ begin
     else null end;
   if v_delta is null then raise exception 'Tipo de movimiento inválido: %', p_type; end if;
 
+  perform set_config('app.movement_presentation', '', true);
+  perform set_config('app.movement_price', '', true);
+  if p_presentation_id is not null and p_type in ('venta', 'devolucion') then
+    select * into v_pres from product_presentations where id = p_presentation_id and product_id = p_product_id;
+    if not found then raise exception 'Presentación inexistente'; end if;
+    v_delta := v_delta * v_pres.quantity;
+    perform set_config('app.movement_presentation', abs(p_quantity) || ' x ' || v_pres.name, true);
+    perform set_config('app.movement_price', round(v_pres.price / v_pres.quantity, 4)::text, true);
+  end if;
+
   perform set_config('app.movement_type', p_type, true);
   perform set_config('app.movement_note', coalesce(p_note, ''), true);
   perform set_config('app.movement_order', '', true);
@@ -256,18 +381,73 @@ begin
   if not found then raise exception 'Producto inexistente'; end if;
   perform set_config('app.movement_type', '', true);
   perform set_config('app.movement_note', '', true);
+  perform set_config('app.movement_presentation', '', true);
+  perform set_config('app.movement_price', '', true);
+  return v_product;
+end $$;
+
+-- Ingreso de mercadería en unidades de compra (cajas, bolsas) y/o unidades sueltas, con costo opcional.
+-- p_reprice = true mantiene el recargo: los precios de todas las presentaciones cambian en la misma proporción que el costo.
+create or replace function public.register_purchase(
+  p_product_id bigint, p_packs int, p_units int, p_purchase_cost numeric default null,
+  p_reprice boolean default false, p_note text default ''
+) returns public.products language plpgsql security definer set search_path = public as $$
+declare
+  v_product public.products;
+  v_units int;
+  v_ratio numeric;
+begin
+  if not public.is_staff() then raise exception 'Sin permiso'; end if;
+  select * into v_product from products where id = p_product_id for update;
+  if not found then raise exception 'Producto inexistente'; end if;
+  if coalesce(p_packs, 0) < 0 or coalesce(p_units, 0) < 0 then raise exception 'Las cantidades no pueden ser negativas'; end if;
+  v_units := coalesce(p_packs, 0) * v_product.purchase_qty + coalesce(p_units, 0);
+  if v_units = 0 and (p_purchase_cost is null or p_purchase_cost = v_product.purchase_cost) then
+    raise exception 'Cargá cuánta mercadería entró';
+  end if;
+  if p_purchase_cost is not null and p_purchase_cost < 0 then raise exception 'El costo no puede ser negativo'; end if;
+
+  if p_purchase_cost is not null and p_purchase_cost is distinct from v_product.purchase_cost then
+    perform set_config('app.cost_note', 'Ingreso de mercadería' || case when coalesce(p_note, '') <> '' then ': ' || p_note else '' end, true);
+    update products set purchase_cost = p_purchase_cost where id = p_product_id;
+    perform set_config('app.cost_note', '', true);
+    if p_reprice and coalesce(v_product.purchase_cost, 0) > 0 then
+      v_ratio := p_purchase_cost / v_product.purchase_cost;
+      update product_presentations set price = case when price * v_ratio >= 100 then round(price * v_ratio, 0) else round(price * v_ratio, 2) end
+        where product_id = p_product_id and active;
+    end if;
+  end if;
+
+  if v_units > 0 then
+    perform set_config('app.movement_type', 'ingreso', true);
+    perform set_config('app.movement_note', coalesce(p_note, ''), true);
+    perform set_config('app.movement_order', '', true);
+    perform set_config('app.movement_presentation',
+      case when coalesce(p_packs, 0) > 0 then p_packs || ' x ' || coalesce(nullif(v_product.purchase_name, ''), 'unidad de compra')
+        || case when coalesce(p_units, 0) > 0 then ' + ' || p_units || ' sueltas' else '' end else '' end, true);
+    perform set_config('app.movement_price', '', true);
+    update products set stock = stock + v_units where id = p_product_id;
+    perform set_config('app.movement_type', '', true);
+    perform set_config('app.movement_note', '', true);
+    perform set_config('app.movement_presentation', '', true);
+  end if;
+  select * into v_product from products where id = p_product_id;
   return v_product;
 end $$;
 
 -- Crear un pedido desde la web pública (cualquiera puede). Los precios se toman de la base, no del navegador.
+-- Cada ítem: { product_id, presentation_id, quantity }. Sin presentation_id se usa la presentación más chica.
 create or replace function public.create_order(p_items jsonb, p_customer_name text default '', p_note text default '')
 returns public.orders language plpgsql security definer set search_path = public as $$
 declare
   v_items jsonb := '[]'::jsonb;
+  v_used jsonb := '{}'::jsonb;  -- unidades pedidas por producto (todas las presentaciones suman)
   v_total numeric(12,2) := 0;
   v_item jsonb;
   v_p public.products;
+  v_x public.product_presentations;
   v_qty int;
+  v_need int;
   v_order public.orders;
 begin
   if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
@@ -277,15 +457,27 @@ begin
   for v_item in select * from jsonb_array_elements(p_items) loop
     v_qty := greatest(1, least(9999, coalesce((v_item->>'quantity')::int, 1)));
     select * into v_p from products where id = (v_item->>'product_id')::bigint and active;
-    if found and v_qty > greatest(v_p.stock, 0) then
+    continue when not found;
+    if nullif(v_item->>'presentation_id', '') is not null then
+      select * into v_x from product_presentations
+        where id = (v_item->>'presentation_id')::bigint and product_id = v_p.id and active;
+      if not found then
+        raise exception 'Una presentación de "%" ya no está disponible. Actualizá el carrito.', v_p.name;
+      end if;
+    else
+      select * into v_x from product_presentations where product_id = v_p.id and active
+        order by quantity, sort_order, id limit 1;
+      continue when not found;
+    end if;
+    v_need := coalesce((v_used->>v_p.id::text)::int, 0) + v_qty * v_x.quantity;
+    if v_need > greatest(v_p.stock, 0) then
       raise exception 'Sin stock suficiente de "%": ya no quedan tantas unidades. Actualizá el carrito.', v_p.name;
     end if;
-    if found then
-      v_items := v_items || jsonb_build_object(
-        'product_id', v_p.id, 'name', v_p.name, 'price', v_p.price,
-        'quantity', v_qty, 'subtotal', v_p.price * v_qty);
-      v_total := v_total + v_p.price * v_qty;
-    end if;
+    v_used := v_used || jsonb_build_object(v_p.id::text, v_need);
+    v_items := v_items || jsonb_build_object(
+      'product_id', v_p.id, 'name', v_p.name, 'presentation_id', v_x.id, 'presentation', v_x.name,
+      'units', v_x.quantity, 'price', v_x.price, 'quantity', v_qty, 'subtotal', v_x.price * v_qty);
+    v_total := v_total + v_x.price * v_qty;
   end loop;
   if jsonb_array_length(v_items) = 0 then raise exception 'Ningún producto disponible'; end if;
   insert into orders (customer_name, customer_note, items, total)
@@ -332,22 +524,31 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- Confirmar un pedido: descuenta stock de cada producto y lo cuenta como venta
+-- (un "Pack x20" descuenta 20 unidades). La venta queda al precio del pedido y al costo del momento.
 create or replace function public.confirm_order(p_order_id bigint)
 returns public.orders language plpgsql security definer set search_path = public as $$
 declare
   v_order public.orders;
   v_item jsonb;
+  v_need record;
+  v_stock int;
+  v_units int;
 begin
   if not public.is_staff() then raise exception 'Sin permiso'; end if;
   select * into v_order from orders where id = p_order_id for update;
   if not found then raise exception 'Pedido inexistente'; end if;
   if v_order.status <> 'pendiente' then raise exception 'El pedido ya fue %', v_order.status; end if;
 
-  -- Antes de descontar, se revisa que alcance el stock de todo el pedido
-  for v_item in select * from jsonb_array_elements(v_order.items) loop
-    if (select stock from products where id = (v_item->>'product_id')::bigint) < (v_item->>'quantity')::int then
+  -- Antes de descontar, se revisa que alcance el stock de todo el pedido (sumando todas las presentaciones)
+  for v_need in
+    select (i->>'product_id')::bigint as product_id, min(i->>'name') as name,
+      sum((i->>'quantity')::int * coalesce((i->>'units')::int, 1)) as units
+    from jsonb_array_elements(v_order.items) i group by 1
+  loop
+    select stock into v_stock from products where id = v_need.product_id for update;
+    if v_stock < v_need.units then
       raise exception 'No alcanza el stock de "%" (hay %, el pedido pide %). Modificá el pedido o cargá stock antes de confirmar.',
-        v_item->>'name', (select stock from products where id = (v_item->>'product_id')::bigint), v_item->>'quantity';
+        v_need.name, v_stock, v_need.units;
     end if;
   end loop;
 
@@ -355,16 +556,18 @@ begin
   perform set_config('app.movement_note', 'Pedido #' || v_order.id, true);
   perform set_config('app.movement_order', v_order.id::text, true);
   for v_item in select * from jsonb_array_elements(v_order.items) loop
-    update products set stock = stock - (v_item->>'quantity')::int
+    v_units := coalesce((v_item->>'units')::int, 1);
+    perform set_config('app.movement_price', round((v_item->>'price')::numeric / v_units, 4)::text, true);
+    perform set_config('app.movement_presentation',
+      case when v_item->>'presentation' is not null then (v_item->>'quantity') || ' x ' || (v_item->>'presentation') else '' end, true);
+    update products set stock = stock - (v_item->>'quantity')::int * v_units
       where id = (v_item->>'product_id')::bigint;
   end loop;
-  -- La venta se registra al precio del pedido, no al precio actual
-  update stock_movements m set unit_price = (i->>'price')::numeric
-    from jsonb_array_elements(v_order.items) i
-    where m.order_id = v_order.id and m.product_id = (i->>'product_id')::bigint;
   perform set_config('app.movement_type', '', true);
   perform set_config('app.movement_note', '', true);
   perform set_config('app.movement_order', '', true);
+  perform set_config('app.movement_price', '', true);
+  perform set_config('app.movement_presentation', '', true);
 
   update orders set status = 'confirmado', resolved_at = now(), resolved_by = auth.uid()
     where id = p_order_id returning * into v_order;
@@ -373,6 +576,7 @@ end $$;
 
 -- Modificar un pedido pendiente antes de confirmarlo: cambiar cantidades, quitar o agregar productos.
 -- Se guarda lo que pidió el cliente originalmente para poder comparar.
+-- Cada ítem: { product_id, presentation_id, quantity }.
 create or replace function public.update_order_items(p_order_id bigint, p_items jsonb, p_note text default '')
 returns public.orders language plpgsql security definer set search_path = public as $$
 declare
@@ -382,8 +586,9 @@ declare
   v_item jsonb;
   v_old jsonb;
   v_qty int;
-  v_price numeric(12,2);
+  v_x public.product_presentations;
   v_name text;
+  v_pres_id bigint;
 begin
   if not public.is_staff() then raise exception 'Sin permiso'; end if;
   select * into v_order from orders where id = p_order_id for update;
@@ -395,18 +600,28 @@ begin
   for v_item in select * from jsonb_array_elements(p_items) loop
     v_qty := coalesce((v_item->>'quantity')::int, 0);
     continue when v_qty <= 0;
-    -- Si el producto ya estaba en el pedido se respeta el precio pactado; si es nuevo, el precio actual
+    v_pres_id := nullif(v_item->>'presentation_id', '')::bigint;
+    -- Si el producto (en esa presentación) ya estaba en el pedido se respeta el precio pactado; si es nuevo, el precio actual
+    v_old := null;
     select e into v_old from jsonb_array_elements(v_order.items) e
-      where (e->>'product_id')::bigint = (v_item->>'product_id')::bigint limit 1;
+      where (e->>'product_id')::bigint = (v_item->>'product_id')::bigint
+        and nullif(e->>'presentation_id', '')::bigint is not distinct from v_pres_id
+      limit 1;
     if v_old is not null then
-      v_price := (v_old->>'price')::numeric; v_name := v_old->>'name';
+      v_items := v_items || (v_old || jsonb_build_object('quantity', v_qty, 'subtotal', (v_old->>'price')::numeric * v_qty));
+      v_total := v_total + (v_old->>'price')::numeric * v_qty;
     else
-      select price, name into v_price, v_name from products where id = (v_item->>'product_id')::bigint;
+      select name into v_name from products where id = (v_item->>'product_id')::bigint;
       if not found then raise exception 'Producto inexistente'; end if;
+      select * into v_x from product_presentations
+        where product_id = (v_item->>'product_id')::bigint and (v_pres_id is null or id = v_pres_id)
+        order by quantity, sort_order, id limit 1;
+      if not found then raise exception 'Presentación inexistente'; end if;
+      v_items := v_items || jsonb_build_object('product_id', (v_item->>'product_id')::bigint, 'name', v_name,
+        'presentation_id', v_x.id, 'presentation', v_x.name, 'units', v_x.quantity,
+        'price', v_x.price, 'quantity', v_qty, 'subtotal', v_x.price * v_qty);
+      v_total := v_total + v_x.price * v_qty;
     end if;
-    v_items := v_items || jsonb_build_object('product_id', (v_item->>'product_id')::bigint, 'name', v_name,
-      'price', v_price, 'quantity', v_qty, 'subtotal', v_price * v_qty);
-    v_total := v_total + v_price * v_qty;
   end loop;
   if jsonb_array_length(v_items) = 0 then
     raise exception 'El pedido tiene que tener al menos un producto (si no compró nada, cancelalo)';
@@ -432,26 +647,34 @@ begin
 end $$;
 
 -- Ventas agrupadas por día, mes o año (hora de Argentina). Las devoluciones de clientes restan.
+-- cost y revenue_costed solo cuentan las ventas que tienen costo cargado (para calcular la ganancia).
+drop function if exists public.sales_by_period(timestamptz, timestamptz, text);
 create or replace function public.sales_by_period(p_from timestamptz, p_to timestamptz, p_bucket text default 'day')
-returns table (period text, units bigint, revenue numeric) language sql stable security definer set search_path = public as $$
+returns table (period text, units bigint, revenue numeric, cost numeric, revenue_costed numeric)
+language sql stable security definer set search_path = public as $$
   select
     to_char(date_trunc(p_bucket, m.created_at at time zone 'America/Argentina/Buenos_Aires'),
       case p_bucket when 'hour' then 'YYYY-MM-DD HH24:00' when 'day' then 'YYYY-MM-DD' when 'month' then 'YYYY-MM' else 'YYYY' end) as period,
     sum(-m.quantity)::bigint as units,
-    sum(-m.quantity * coalesce(m.unit_price, 0)) as revenue
+    round(sum(-m.quantity * coalesce(m.unit_price, 0)), 2) as revenue,
+    round(coalesce(sum(-m.quantity * m.unit_cost) filter (where m.unit_cost is not null), 0), 2) as cost,
+    round(coalesce(sum(-m.quantity * coalesce(m.unit_price, 0)) filter (where m.unit_cost is not null), 0), 2) as revenue_costed
   from stock_movements m
   where public.is_staff() and m.type in ('venta', 'devolucion') and m.created_at >= p_from and m.created_at < p_to
   group by 1 order by 1;
 $$;
 
--- Ranking de productos (incluye los que no vendieron nada, para ver los menos vendidos)
+-- Ranking de productos (incluye los que no vendieron nada, para ver los menos vendidos). Unidades en la unidad más chica.
+drop function if exists public.product_ranking(timestamptz, timestamptz);
 create or replace function public.product_ranking(p_from timestamptz, p_to timestamptz)
-returns table (product_id bigint, name text, category text, units bigint, revenue numeric, stock int)
+returns table (product_id bigint, name text, category text, units bigint, revenue numeric, stock int, cost numeric, revenue_costed numeric)
 language sql stable security definer set search_path = public as $$
   select p.id, p.name, c.name,
     coalesce(sum(-m.quantity), 0)::bigint,
-    coalesce(sum(-m.quantity * coalesce(m.unit_price, 0)), 0),
-    p.stock
+    round(coalesce(sum(-m.quantity * coalesce(m.unit_price, 0)), 0), 2),
+    p.stock,
+    round(coalesce(sum(-m.quantity * m.unit_cost) filter (where m.unit_cost is not null), 0), 2),
+    round(coalesce(sum(-m.quantity * coalesce(m.unit_price, 0)) filter (where m.unit_cost is not null), 0), 2)
   from products p
   left join categories c on c.id = p.category_id
   left join stock_movements m on m.product_id = p.id and m.type in ('venta', 'devolucion')
@@ -471,6 +694,8 @@ alter table public.stock_movements enable row level security;
 alter table public.orders enable row level security;
 alter table public.stock_demand enable row level security;
 alter table public.staff_invites enable row level security;
+alter table public.product_presentations enable row level security;
+alter table public.cost_history enable row level security;
 
 drop policy if exists "perfil propio o admin" on public.profiles;
 create policy "perfil propio o admin" on public.profiles for select using (id = auth.uid() or public.is_admin());
@@ -507,6 +732,14 @@ create policy "productos publicos" on public.products for select using (active o
 drop policy if exists "productos staff" on public.products;
 create policy "productos staff" on public.products for all using (public.is_staff()) with check (public.is_staff());
 
+drop policy if exists "presentaciones publicas" on public.product_presentations;
+create policy "presentaciones publicas" on public.product_presentations for select
+  using ((active and exists (select 1 from public.products p where p.id = product_id and p.active)) or public.is_staff());
+drop policy if exists "presentaciones staff" on public.product_presentations;
+create policy "presentaciones staff" on public.product_presentations for all using (public.is_staff()) with check (public.is_staff());
+drop policy if exists "costos staff" on public.cost_history;
+create policy "costos staff" on public.cost_history for select using (public.is_staff());
+
 drop policy if exists "precios staff" on public.price_history;
 create policy "precios staff" on public.price_history for select using (public.is_staff());
 drop policy if exists "movimientos staff" on public.stock_movements;
@@ -522,19 +755,21 @@ grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on all tables in schema public to anon, authenticated;
 grant usage, select on all sequences in schema public to anon, authenticated;
 
--- Los clientes no ven el stock: la columna se oculta para usuarios anónimos.
+-- Los clientes no ven el stock ni los costos: esas columnas se ocultan para usuarios anónimos.
 revoke select on public.products from anon;
 grant select (id, category_id, name, description, price, image_url, active, created_at, updated_at) on public.products to anon;
 
 -- Funciones: solo create_order queda abierta al público
-revoke execute on function public.register_movement(bigint, text, int, text) from public, anon;
+revoke execute on function public.register_movement(bigint, text, int, text, bigint) from public, anon;
 revoke execute on function public.confirm_order(bigint) from public, anon;
 revoke execute on function public.cancel_order(bigint) from public, anon;
 revoke execute on function public.update_order_items(bigint, jsonb, text) from public, anon;
 grant execute on function public.update_order_items(bigint, jsonb, text) to authenticated;
 revoke execute on function public.sales_by_period(timestamptz, timestamptz, text) from public, anon;
 revoke execute on function public.product_ranking(timestamptz, timestamptz) from public, anon;
-grant execute on function public.register_movement(bigint, text, int, text) to authenticated;
+grant execute on function public.register_movement(bigint, text, int, text, bigint) to authenticated;
+revoke execute on function public.register_purchase(bigint, int, int, numeric, boolean, text) from public, anon;
+grant execute on function public.register_purchase(bigint, int, int, numeric, boolean, text) to authenticated;
 grant execute on function public.confirm_order(bigint) to authenticated;
 grant execute on function public.cancel_order(bigint) to authenticated;
 grant execute on function public.sales_by_period(timestamptz, timestamptz, text) to authenticated;

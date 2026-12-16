@@ -8,7 +8,13 @@ const key = import.meta.env.VITE_SUPABASE_ANON_KEY
 export const isDemo = !url || !key
 const sb = isDemo ? null : createClient(url, key)
 
-const PUBLIC_PRODUCT_COLS = 'id, category_id, name, description, price, image_url, active'
+const PUBLIC_PRODUCT_COLS = 'id, category_id, name, description, price, image_url, active, product_presentations(id, name, quantity, price, active, sort_order)'
+
+// Las presentaciones vienen anidadas: se ordenan de la más chica a la más grande
+const sortPres = (list) => [...(list || [])].sort((a, b) => a.quantity - b.quantity || a.sort_order - b.sort_order || a.id - b.id)
+const withPresentations = (rows, onlyActive) => rows.map(({ product_presentations, ...p }) => ({
+  ...p, presentations: sortPres(product_presentations).filter((x) => !onlyActive || x.active),
+}))
 
 function check({ data, error }) {
   if (error) throw new Error(error.message)
@@ -84,7 +90,7 @@ const real = {
 
   // ---------- Productos ----------
   async listPublicProducts() {
-    return check(await sb.from('products').select(PUBLIC_PRODUCT_COLS).eq('active', true).order('name'))
+    return withPresentations(check(await sb.from('products').select(PUBLIC_PRODUCT_COLS).eq('active', true).order('name')), true)
   },
   async productAvailability() {
     const rows = check(await sb.rpc('product_availability'))
@@ -100,16 +106,32 @@ const real = {
     return check(await sb.from('stock_demand').select('*, products(name)').order('created_at', { ascending: false }).limit(limit))
   },
   async listProducts() {
-    return check(await sb.from('products').select('*').order('name'))
+    return withPresentations(check(await sb.from('products').select('*, product_presentations(*)').order('name')), false)
   },
-  async saveProduct(product) {
-    const { id, ...values } = product
+  // presentations: [{ id?, name, quantity, price, active, _remove? }]
+  async saveProduct(product, presentations = []) {
+    const { id, presentations: _p, cost: _c, ...values } = product
+    let saved
     if (id) {
       // El stock no se toca desde acá: se cambia con movimientos para que quede registrado
       delete values.stock
-      return check(await sb.from('products').update(values).eq('id', id).select().single())
+      saved = check(await sb.from('products').update(values).eq('id', id).select().single())
+    } else {
+      saved = check(await sb.from('products').insert(values).select().single())
     }
-    return check(await sb.from('products').insert(values).select().single())
+    for (const [i, x] of presentations.entries()) {
+      const row = { name: x.name.trim(), quantity: Number(x.quantity), price: Number(x.price), active: x.active !== false, sort_order: i }
+      if (x.id && x._remove) {
+        // Si ya se pidió, la base no deja borrarla: se oculta
+        const { error } = await sb.from('product_presentations').delete().eq('id', x.id)
+        if (error) check(await sb.from('product_presentations').update({ active: false }).eq('id', x.id))
+      } else if (x.id) {
+        check(await sb.from('product_presentations').update(row).eq('id', x.id))
+      } else if (!x._remove) {
+        check(await sb.from('product_presentations').insert({ ...row, product_id: saved.id }))
+      }
+    }
+    return saved
   },
   async deleteProduct(id) {
     check(await sb.from('products').delete().eq('id', id))
@@ -126,10 +148,22 @@ const real = {
   },
 
   // ---------- Stock y trazabilidad ----------
-  async registerMovement(productId, type, quantity, note) {
+  async registerMovement(productId, type, quantity, note, presentationId = null) {
     return check(await sb.rpc('register_movement', {
-      p_product_id: productId, p_type: type, p_quantity: quantity, p_note: note || '',
+      p_product_id: productId, p_type: type, p_quantity: quantity, p_note: note || '', p_presentation_id: presentationId,
     }))
+  },
+  // Ingreso de mercadería: packs = unidades de compra (cajas), units = sueltas. purchaseCost = costo nuevo de la unidad de compra (o null)
+  async registerPurchase(productId, packs, units, purchaseCost, reprice, note) {
+    return check(await sb.rpc('register_purchase', {
+      p_product_id: productId, p_packs: packs || 0, p_units: units || 0,
+      p_purchase_cost: purchaseCost ?? null, p_reprice: !!reprice, p_note: note || '',
+    }))
+  },
+  async listCostHistory(productId, limit = 200) {
+    let q = sb.from('cost_history').select('*, products(name)').order('changed_at', { ascending: false }).limit(limit)
+    if (productId) q = q.eq('product_id', productId)
+    return check(await q)
   },
   async listMovements(productId, limit = 200) {
     let q = sb.from('stock_movements').select('*, products(name)').order('created_at', { ascending: false }).limit(limit)
@@ -145,7 +179,7 @@ const real = {
   // ---------- Pedidos ----------
   async createOrder(items, customerName, note) {
     return check(await sb.rpc('create_order', {
-      p_items: items.map((i) => ({ product_id: i.id, quantity: i.quantity })),
+      p_items: items.map((i) => ({ product_id: i.id, presentation_id: i.presentation_id ?? null, quantity: i.quantity })),
       p_customer_name: customerName || '',
       p_note: note || '',
     }))
@@ -160,7 +194,7 @@ const real = {
   },
   async updateOrderItems(id, items, note) {
     return check(await sb.rpc('update_order_items', {
-      p_order_id: id, p_items: items.map((i) => ({ product_id: i.product_id, quantity: i.quantity })), p_note: note || '',
+      p_order_id: id, p_items: items.map((i) => ({ product_id: i.product_id, presentation_id: i.presentation_id ?? null, quantity: i.quantity })), p_note: note || '',
     }))
   },
   async cancelOrder(id) {

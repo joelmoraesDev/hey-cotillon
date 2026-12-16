@@ -3,6 +3,30 @@ export const formatMoney = (n) => money.format(Number(n) || 0)
 export const formatDateTime = (iso) =>
   new Date(iso).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
+const pct = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 })
+export const formatPct = (n) => (n == null || !Number.isFinite(n) ? '—' : `${pct.format(n)}%`)
+
+// ---------- Costos, recargo y margen ----------
+const isSet = (v) => v !== null && v !== undefined && v !== ''
+// Costo por unidad (la unidad más chica) a partir de la unidad de compra: $15.000 la caja x1.000 → $15
+export const unitCost = (p) => (isSet(p?.purchase_cost) ? Number(p.purchase_cost) / (Number(p.purchase_qty) || 1) : null)
+// Recargo: % que se suma al costo. Margen: % de ganancia sobre el precio de venta.
+export const markupPct = (price, cost) => (cost > 0 && isSet(price) ? (Number(price) / cost - 1) * 100 : null)
+export const marginPct = (price, cost) => (Number(price) > 0 && cost != null ? ((Number(price) - cost) / Number(price)) * 100 : null)
+// Precio a partir del costo y el recargo (redondeado a pesos enteros desde $100)
+export function priceFromMarkup(cost, markup) {
+  const v = cost * (1 + Number(markup) / 100)
+  return v >= 100 ? Math.round(v) : Math.round(v * 100) / 100
+}
+// Presentaciones activas, de la más chica a la más grande
+export const activePresentations = (p) => (p?.presentations || []).filter((x) => x.active !== false)
+  .sort((a, b) => a.quantity - b.quantity || (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id)
+// "Vasos (Pack x20)"; la presentación "Unidad" no se aclara
+export const itemLabel = (i) => (i.presentation && !(Number(i.units || 1) === 1 && /^unidad$/i.test(i.presentation.trim()))
+  ? `${i.name} (${i.presentation})` : i.name)
+const units = new Intl.NumberFormat('es-AR')
+export const formatUnits = (n) => units.format(Number(n) || 0)
+
 export const MOVEMENT_LABELS = {
   alta: 'Stock inicial',
   venta: 'Venta',
@@ -37,14 +61,15 @@ export function buildWhatsAppText({ storeName, orderId, items, total, customerNa
     lines.push('🎊 _Consulta enviada desde la tienda online_')
     return lines.join('\n')
   }
-  const units = items.reduce((s, i) => s + i.quantity, 0)
+  // Unidades reales: un Pack x20 cuenta 20
+  const units = items.reduce((s, i) => s + i.quantity * (Number(i.units) || 1), 0)
   const lines = [greeting(storeName), 'Quiero hacer este pedido 🛍️']
   if (orderId) lines.push(`🧾 *Pedido #${orderId}*`)
   lines.push(LINE)
   items.forEach((i, n) => {
-    lines.push(`${ITEM_EMOJIS[n % ITEM_EMOJIS.length]} *${i.quantity} x ${i.name}* ➜ *${formatMoney(i.price * i.quantity)}*`)
+    lines.push(`${ITEM_EMOJIS[n % ITEM_EMOJIS.length]} *${i.quantity} x ${itemLabel(i)}* ➜ *${formatMoney(i.price * i.quantity)}*`)
   })
-  lines.push(LINE, `💰 *TOTAL: ${formatMoney(total)}*`, `📦 ${units} ${units === 1 ? 'unidad' : 'unidades'}`)
+  lines.push(LINE, `💰 *TOTAL: ${formatMoney(total)}*`, `📦 ${formatUnits(units)} ${units === 1 ? 'unidad' : 'unidades'}`)
   if (queries.length) lines.push(LINE, ...queryLines(queries))
   lines.push(LINE)
   if (customerName) lines.push(`🙋 *Nombre:* ${customerName}`)

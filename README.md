@@ -17,12 +17,14 @@ Para **Hey Cotillón!** Hecho con **React (Vite)** + **Supabase** (base de datos
 - No ven el stock.
 
 **Dueño y usuarios con permiso (con login, en `/login` → `/admin`)**
-- **Productos**: alta, edición, imagen (subir/cambiar/quitar), precio, categoría, visible u oculto.
-- **Stock**: ver el stock de cada producto y registrar ventas, ingresos, devoluciones o ajustes.
+- **Productos**: alta, edición, imagen (subir/cambiar/quitar), categoría, visible u oculto.
+  - **Costo**: cómo se compra (ej. "Caja x1.000" a $15.000) y el costo por unidad que sale de ahí ($15).
+  - **Presentaciones de venta**: una o varias por producto (ej. "Unidad" $25 y "Pack x20" $400), todas con el mismo stock (un pack descuenta 20). Para cada una se ve y se edita el **recargo** (% sobre el costo), el **precio** y la **ganancia** ($ y % de margen sobre la venta).
+- **Stock**: ver el stock de cada producto (en unidades) y registrar ventas por presentación, ingresos de mercadería (en cajas y/o sueltas, con el costo nuevo y la opción de mantener el recargo actualizando los precios), devoluciones o ajustes.
 - **Pedidos**: cada envío por WhatsApp queda como pedido pendiente; al confirmarlo se descuenta el stock y cuenta como venta.
-- **Estadísticas**: ventas por día (por hora), mes (por día) o año (por mes), con gráficos de facturación/unidades y los más y menos vendidos.
+- **Estadísticas**: ventas por día (por hora), mes (por día) o año (por mes), con facturación, costo de lo vendido, **ganancia** y **margen**, gráficos de facturación/ganancia/unidades y los más y menos vendidos.
 - **Sin stock**: registro de cada vez que un cliente quiso más unidades de las que había o consultó por un producto agotado (sin datos personales), con ranking y gráfico de lo que más faltó. También aparece en Estadísticas como "ventas perdidas".
-- **Historial**: trazabilidad de cada cambio de stock y de precio, con fecha.
+- **Historial**: trazabilidad de cada cambio de stock, de precio (por presentación) y de costo, con fecha y usuario.
 - **Categorías**: crear, renombrar, ordenar, ocultar.
 - **Configuración** (solo el dueño): nombre de la tienda, número de WhatsApp y permisos de usuarios.
 
@@ -63,12 +65,19 @@ En el panel → **Configuración** → *Usuarios y permisos*: escribir su email,
 ### Cambiar el email o la contraseña
 En **Configuración** → *Mi cuenta*. Para el email, Supabase manda un correo de confirmación y el cambio se aplica al confirmarlo.
 
+## Actualizar una base que ya está andando
+
+Cuando se agregan funciones nuevas, la base se actualiza volviendo a correr **todo** `supabase/schema.sql` en *SQL Editor* → *New query* → *Run*. Es seguro: no borra datos (se puede correr las veces que haga falta).
+**Primero el SQL y después la web nueva**: la web nueva necesita las tablas nuevas.
+
+Con la actualización de presentaciones y costos, cada producto existente queda con una presentación "Unidad" a su precio actual y sin costo cargado. Las ventas anteriores no tienen costo, así que no entran en la ganancia (Estadísticas lo avisa).
+
 ## Cómo se registran las ventas
 
 - **Venta por WhatsApp**: el pedido queda pendiente en **Pedidos**. Si el cliente termina llevando menos, más u otra cosa, se toca *Modificar* (cambiar cantidades, quitar o agregar productos; queda guardado lo que pidió originalmente). Cuando se concreta, se toca *Confirmar venta* y se descuenta exactamente lo que quedó en el pedido.
 - **Corrección manual**: el stock siempre se puede ajustar a mano en **Stock** (venta, ingreso, devolución o ajuste), y cada cambio queda en el historial.
 - **Venta en el local**: en **Stock** → *− Venta* sobre el producto.
-- Las dos cuentan en las estadísticas con el precio de ese momento.
+- Las dos cuentan en las estadísticas con el precio y el costo de ese momento: si después sube el costo, la ganancia de las ventas pasadas no cambia.
 - *Ingreso*, *Devolución* y *Ajuste* cambian el stock pero no cuentan como venta.
 
 ## Estructura

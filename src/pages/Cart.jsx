@@ -22,8 +22,8 @@ export default function Cart() {
   }, [])
 
   function plus(i) {
-    if (i.quantity >= cart.limitOf(i.id)) { cart.addQuery(i, i.quantity + 1, false); return }
-    cart.setQty(i.id, i.quantity + 1)
+    if (i.quantity >= cart.maxQtyOf(i)) { cart.addQuery(i, cart.unitsOf(i.id) + (i.units || 1), false); return }
+    cart.setQty(i.key, i.quantity + 1)
   }
 
   const send = () => sender.send({ name, note })
@@ -64,25 +64,26 @@ export default function Cart() {
         )}
         <ul className="cart-list">
           {cart.items.map((i) => (
-            <li key={i.id}>
+            <li key={i.key}>
               <div className="thumb">{i.image_url ? <img src={i.image_url} alt="" /> : '🎈'}</div>
               <div className="grow">
                 <div>{i.name}</div>
+                {i.presentation && !(i.units === 1 && /^unidad$/i.test(i.presentation.trim())) && <div className="small pres-single">{i.presentation}</div>}
                 <div className="small muted">{formatMoney(i.price)} c/u</div>
               </div>
               <div className="qty">
-                <button aria-label="Quitar uno" onClick={() => cart.setQty(i.id, i.quantity - 1)}>−</button>
+                <button aria-label="Quitar uno" onClick={() => cart.setQty(i.key, i.quantity - 1)}>−</button>
                 <input type="number" min="1" value={i.quantity}
                   onChange={(e) => {
                     const q = Math.max(1, parseInt(e.target.value, 10) || 1)
-                    if (q > cart.limitOf(i.id)) { cart.addQuery(i, q, false) }
-                    cart.setQty(i.id, q)
+                    if (q > cart.maxQtyOf(i)) { cart.addQuery(i, cart.unitsOf(i.id) + (q - i.quantity) * (i.units || 1), false) }
+                    cart.setQty(i.key, q)
                   }} />
-                <button aria-label="Agregar uno" onClick={() => plus(i)} className={i.quantity >= cart.limitOf(i.id) ? 'at-max' : ''}>+</button>
+                <button aria-label="Agregar uno" onClick={() => plus(i)} className={i.quantity >= cart.maxQtyOf(i) ? 'at-max' : ''}>+</button>
               </div>
               <strong className="line-total">{formatMoney(i.price * i.quantity)}</strong>
-              <button className="icon-btn" aria-label="Eliminar" onClick={() => cart.remove(i.id)}>✕</button>
-              {cart.hasQuery(i.id) && (
+              <button className="icon-btn" aria-label="Eliminar" onClick={() => cart.remove(i.key)}>✕</button>
+              {cart.hasQuery(i.id) && cart.itemsOf(i.id).at(-1)?.key === i.key && (
                 <div className="limit-msg small full">
                   🎈 ¡Ya tenés todas las unidades que nos quedan de este producto!
                   <button className="link-btn-inline" onClick={send} disabled={sending}>
