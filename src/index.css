@@ -295,3 +295,39 @@ details summary { cursor: pointer; color: var(--teal-dark); font-weight: 600; }
 .radio-list input[type="radio"] { width: auto; flex: none; margin-top: 3px; }
 .radio-list label > span { flex: 1; color: var(--text, #2b2b2b); }
 .kpis.kpis-6 { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+
+/* ---------- Tablas como tarjetas en el celular ---------- */
+@media (max-width: 640px) {
+  .table.stack-mobile thead { display: none; }
+  .table.stack-mobile, .table.stack-mobile tbody { display: block; width: 100%; }
+  .table.stack-mobile tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .table.stack-mobile tr:last-child { border-bottom: 0; }
+  .table.stack-mobile td { display: block; padding: 0; border: 0; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+  .table.stack-mobile td[data-label]::before { content: attr(data-label); display: block; font-size: 0.72rem; color: var(--muted); font-weight: 600; }
+  .table.stack-mobile td.m-title { grid-column: 1 / -1; font-weight: 700; font-size: 1rem; }
+  .table.stack-mobile td.m-full, .table.stack-mobile td[colspan] { grid-column: 1 / -1; }
+  .table.stack-mobile td.m-hide, .table.stack-mobile td.m-thumb { display: none; }
+  .table.stack-mobile td.big { font-size: 1.2rem; }
+  .table.stack-mobile .row-actions { justify-content: flex-start; }
+  .table.stack-mobile .cell-lines { white-space: normal; }
+  .table-wrap:has(.stack-mobile) { overflow-x: visible; }
+}
+@media (max-width: 640px) {
+  .table.stack-mobile td.num { text-align: left !important; }
+}
+
+/* ---------- Botón flotante de WhatsApp (catálogo) ---------- */
+.wa-fab {
+  position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 40; display: flex; align-items: center; gap: 8px; padding: 12px 18px 12px 14px;
+  background: #25d366; color: #fff; border-radius: 999px; text-decoration: none; font-weight: 800;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); transition: transform 0.15s ease;
+}
+.wa-fab:hover { transform: scale(1.05); color: #fff; }
+.wa-fab:focus-visible { outline: 3px solid var(--teal-dark); outline-offset: 3px; }
+/* que el último producto no quede tapado por el botón */
+main.container:has(.wa-fab) { padding-bottom: 96px; }
+@media (max-width: 640px) {
+  .wa-fab { padding: 13px; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
+  .wa-fab-text { display: none; }
+}

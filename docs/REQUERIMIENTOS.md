@@ -51,6 +51,7 @@ El negocio vendía por WhatsApp y mostraba los productos con fotos sueltas. El o
 - **RF-12** Antes de enviar se vuelve a verificar el stock. Si bajó, el carrito se ajusta y se avisa al cliente.
 - **RF-13** Cada envío queda registrado como **pedido pendiente**, con un número de pedido que aparece en el mensaje.
 - **RF-14** Al terminar se muestra una pantalla de éxito con las opciones "Abrir WhatsApp", "Abrir la app" y "Copiar mensaje".
+- **RF-51** En el catálogo hay un **botón flotante de WhatsApp** abajo a la derecha, siempre visible aunque se haga scroll, para consultar sin agregar nada al carrito. Abre el chat con el número configurado y el mensaje *"¡Hola …! Quería hacer una consulta 🙋"*. En el celular se muestra solo el ícono y no tapa el carrito ni los botones del final de la página.
 
 ### 2.3 Productos y categorías (panel)
 
@@ -227,6 +228,8 @@ El proyecto se construyó de forma iterativa con el cliente. Estos fueron los pe
 | 10 | Panel cómodo en el celular | Menú compacto en grilla |
 | 11 | Saber el costo de la mercadería, el % de recargo y la ganancia | Costo por unidad de compra, recargo y margen por presentación, historial de costos y ganancia en estadísticas |
 | 12 | Fraccionar lo que se compra (vasos x1.000, globos sueltos) | Presentaciones de venta con stock compartido en la unidad más chica |
+| 13 | Consultar por WhatsApp sin armar un pedido | Botón flotante de WhatsApp en el catálogo |
+| 14 | Panel cómodo en el celular con las columnas nuevas | Tablas del panel como tarjetas en pantallas chicas |
 
 ---
 

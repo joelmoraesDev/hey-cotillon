@@ -52,6 +52,9 @@ function queryLines(queries) {
   ]
 }
 
+// Mensaje inicial del botón flotante de WhatsApp (consulta sin carrito)
+export const consultText = (storeName) => `${greeting(storeName)}\nQuería hacer una consulta 🙋`
+
 export function buildWhatsAppText({ storeName, orderId, items, total, customerName, note, queries = [] }) {
   // Sin productos en el carrito: solo la consulta de stock
   if (!items.length) {

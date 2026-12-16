@@ -235,19 +235,19 @@ export default function Products() {
       {error && <p className="error">{error}</p>}
       {!products ? <p className="muted">Cargando…</p> : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table stack-mobile">
             <thead><tr><th></th><th>Producto</th><th>Categoría</th><th className="num">Costo u.</th><th>Precio · margen</th><th className="num">Stock (u.)</th><th>Estado</th><th></th></tr></thead>
             <tbody>
               {visible.map((p) => (
                 <tr key={p.id}>
-                  <td><div className="thumb">{p.image_url ? <img src={p.image_url} alt="" /> : '📷'}</div></td>
-                  <td>{p.name}{p.purchase_name && p.purchase_qty > 1 && <div className="small muted">Compra: {p.purchase_name}</div>}</td>
-                  <td>{catName(p.category_id)}</td>
-                  <td className="num">{unitCost(p) == null ? <span className="muted">—</span> : formatMoney(unitCost(p))}</td>
-                  <td><PriceCell p={p} /></td>
-                  <td className={p.stock <= 0 ? 'num danger' : p.stock < 5 ? 'num warn' : 'num'}>{formatUnits(p.stock)}</td>
-                  <td>{p.active ? <span className="tag ok">Visible</span> : <span className="tag">Oculto</span>}</td>
-                  <td className="row-actions">
+                  <td className="m-thumb"><div className="thumb">{p.image_url ? <img src={p.image_url} alt="" /> : '📷'}</div></td>
+                  <td className="m-title">{p.name}{p.purchase_name && p.purchase_qty > 1 && <div className="small muted">Compra: {p.purchase_name}</div>}</td>
+                  <td data-label="Categoría">{catName(p.category_id)}</td>
+                  <td className="num" data-label="Costo por unidad">{unitCost(p) == null ? <span className="muted">—</span> : formatMoney(unitCost(p))}</td>
+                  <td className="m-full" data-label="Precio · margen"><PriceCell p={p} /></td>
+                  <td className={p.stock <= 0 ? 'num danger' : p.stock < 5 ? 'num warn' : 'num'} data-label="Stock (u.)">{formatUnits(p.stock)}</td>
+                  <td data-label="Estado">{p.active ? <span className="tag ok">Visible</span> : <span className="tag">Oculto</span>}</td>
+                  <td className="row-actions m-full">
                     <button className="btn small" onClick={() => setEditing(p)}>Editar</button>
                     <button className="btn small ghost" onClick={() => setHistory(p)}>Historial</button>
                     <button className="btn small ghost danger" onClick={() => remove(p)}>Eliminar</button>

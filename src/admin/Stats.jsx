@@ -191,17 +191,17 @@ export default function Stats() {
           <section className="card">
             <h2>Detalle por producto</h2>
             <div className="table-wrap">
-              <table className="table">
+              <table className="table stack-mobile">
                 <thead><tr><th>#</th><th>Producto</th><th>Categoría</th><th className="num">Unidades</th><th className="num">Facturación</th><th className="num">Costo</th><th className="num">Ganancia</th><th className="num">Margen</th><th className="num">Stock actual</th></tr></thead>
                 <tbody>
                   {data.ranking.map((r, i) => (
                     <tr key={r.product_id}>
-                      <td>{i + 1}</td><td>{r.name}</td><td>{r.category || '—'}</td>
-                      <td className="num">{formatUnits(r.units)}</td><td className="num">{formatMoney(r.revenue)}</td>
-                      <td className="num">{r.revenueCosted ? formatMoney(r.cost) : '—'}</td>
-                      <td className={r.profit < 0 ? 'num danger' : 'num'}>{r.revenueCosted ? formatMoney(r.profit) : '—'}</td>
-                      <td className="num">{formatPct(r.margin)}</td>
-                      <td className="num">{formatUnits(r.stock)}</td>
+                      <td className="m-hide">{i + 1}</td><td className="m-title">{i + 1}. {r.name}</td><td data-label="Categoría">{r.category || '—'}</td>
+                      <td className="num" data-label="Unidades">{formatUnits(r.units)}</td><td className="num" data-label="Facturación">{formatMoney(r.revenue)}</td>
+                      <td className="num" data-label="Costo">{r.revenueCosted ? formatMoney(r.cost) : '—'}</td>
+                      <td className={r.profit < 0 ? 'num danger' : 'num'} data-label="Ganancia">{r.revenueCosted ? formatMoney(r.profit) : '—'}</td>
+                      <td className="num" data-label="Margen">{formatPct(r.margin)}</td>
+                      <td className="num" data-label="Stock actual">{formatUnits(r.stock)}</td>
                     </tr>
                   ))}
                 </tbody>

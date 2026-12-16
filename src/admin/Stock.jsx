@@ -149,18 +149,18 @@ export default function Stock() {
       </div>
       {!products ? <p className="muted">Cargando…</p> : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table stack-mobile">
             <thead><tr><th>Producto</th><th>Categoría</th><th className="num">Stock</th><th></th></tr></thead>
             <tbody>
               {visible.map((p) => (
                 <tr key={p.id}>
-                  <td>{p.name}</td>
-                  <td>{categories.find((c) => c.id === p.category_id)?.name || '—'}</td>
-                  <td className={p.stock <= 0 ? 'num danger big' : p.stock < 5 ? 'num warn big' : 'num big'}>
+                  <td className="m-title">{p.name}</td>
+                  <td data-label="Categoría">{categories.find((c) => c.id === p.category_id)?.name || '—'}</td>
+                  <td className={p.stock <= 0 ? 'num danger big' : p.stock < 5 ? 'num warn big' : 'num big'} data-label="Stock (unidades)">
                     {formatUnits(p.stock)}
                     {p.purchase_qty > 1 && p.stock > 0 && <div className="small muted">≈ {formatUnits(Math.floor((p.stock / p.purchase_qty) * 10) / 10)} {p.purchase_name || 'u. de compra'}</div>}
                   </td>
-                  <td className="row-actions">
+                  <td className="row-actions m-full">
                     <button className="btn small primary" onClick={() => setMoving({ product: p, type: 'venta' })}>− Venta</button>
                     <button className="btn small" onClick={() => setMoving({ product: p, type: 'ingreso' })}>+ Ingreso</button>
                     <button className="btn small ghost" onClick={() => setMoving({ product: p, type: 'ajuste' })}>Ajustar</button>

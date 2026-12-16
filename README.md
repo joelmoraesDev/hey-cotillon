@@ -14,6 +14,7 @@ Para **Hey Cotillón!** Hecho con **React (Vite)** + **Supabase** (base de datos
 **Clientes (sin cuenta)**
 - Ven el catálogo con fotos y precios, filtran por categoría y buscan.
 - Arman el carrito y tocan **Enviar pedido por WhatsApp**: se abre WhatsApp (app en el celular, WhatsApp Web en la compu) con el detalle (productos, cantidades, precios, total, nombre y comentario) listo para mandar al dueño. No se paga en la web.
+- Botón flotante de WhatsApp en el catálogo para consultar sin armar un pedido.
 - No ven el stock.
 
 **Dueño y usuarios con permiso (con login, en `/login` → `/admin`)**

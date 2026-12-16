@@ -43,21 +43,21 @@ function OrderEditor({ order, onClose, onSaved }) {
     <Modal title={`Modificar pedido #${order.id}`} onClose={onClose} wide>
       <p className="small muted">Ajustá lo que el cliente se lleva de verdad. Lo que pidió originalmente queda guardado. El stock se descuenta recién al confirmar la venta.</p>
       <div className="table-wrap">
-        <table className="table">
+        <table className="table stack-mobile">
           <thead><tr><th>Producto</th><th className="num">Precio</th><th>Cantidad</th><th className="num">Subtotal</th><th></th></tr></thead>
           <tbody>
             {lines.map((l) => (
               <tr key={lineKey(l)} className={l.quantity === 0 ? 'removed' : ''}>
-                <td>{itemLabel(l)}</td>
-                <td className="num">{formatMoney(l.price)}</td>
-                <td>
+                <td className="m-title">{itemLabel(l)}</td>
+                <td className="num" data-label="Precio">{formatMoney(l.price)}</td>
+                <td data-label="Cantidad">
                   <div className="qty">
                     <button type="button" onClick={() => setQty(lineKey(l), l.quantity - 1)}>−</button>
                     <input type="number" min="0" value={l.quantity} onChange={(e) => setQty(lineKey(l), parseInt(e.target.value, 10) || 0)} />
                     <button type="button" onClick={() => setQty(lineKey(l), l.quantity + 1)}>+</button>
                   </div>
                 </td>
-                <td className="num">{formatMoney(l.price * l.quantity)}</td>
+                <td className="num" data-label="Subtotal">{formatMoney(l.price * l.quantity)}</td>
                 <td>{l.quantity > 0
                   ? <button className="btn small ghost danger" onClick={() => setQty(lineKey(l), 0)}>Quitar</button>
                   : <span className="tag">Quitado</span>}</td>
