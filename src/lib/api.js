@@ -6,6 +6,7 @@ import * as demo from './demo.js'
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY
 export const isDemo = !url || !key
+export const supabaseConfig = { url, key }
 const sb = isDemo ? null : createClient(url, key)
 
 const PUBLIC_PRODUCT_COLS = 'id, category_id, name, description, price, image_url, active, product_presentations(id, name, quantity, price, active, sort_order)'
@@ -199,6 +200,20 @@ const real = {
   },
   async cancelOrder(id) {
     return check(await sb.rpc('cancel_order', { p_order_id: id }))
+  },
+
+  // ---------- Backup ----------
+  async exportBackup() {
+    return check(await sb.rpc('export_backup'))
+  },
+  async backupStatus() {
+    return check(await sb.rpc('backup_status'))
+  },
+  async newBackupKey() {
+    return check(await sb.rpc('new_backup_key'))
+  },
+  async disableBackupKey() {
+    check(await sb.rpc('disable_backup_key'))
   },
 
   // ---------- Estadísticas ----------

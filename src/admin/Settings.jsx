@@ -3,6 +3,7 @@ import { api, isDemo } from '../lib/api.js'
 import { useAuth } from '../lib/auth.jsx'
 import { useSettings } from '../lib/settings.jsx'
 import { normalizeWhatsApp } from '../lib/format.js'
+import Backup from './Backup.jsx'
 
 const ROLES = { cliente: 'Sin permiso', staff: 'Puede cargar productos y stock', admin: 'Dueño (todo)' }
 
@@ -106,6 +107,8 @@ export default function Settings() {
       </form>
 
       <MyAccount />
+
+      <Backup />
 
       <h2>Usuarios y permisos</h2>
       <div className="card form">

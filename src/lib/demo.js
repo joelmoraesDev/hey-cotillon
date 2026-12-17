@@ -560,6 +560,46 @@ export async function productRanking(from, to) {
   return wait(rows.sort((a, b) => b.units - a.units || a.name.localeCompare(b.name)))
 }
 
+// ---------- Backup ----------
+const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100)
+export async function exportBackup() {
+  requireStaff()
+  const db = load()
+  const catName = (id) => db.categories.find((c) => c.id === id)?.name ?? null
+  return wait({
+    formato: 'hey-cotillon-backup', version: 1, generado: nowIso(), demo: true,
+    configuracion: db.settings,
+    categorias: db.categories,
+    productos: db.products.map(({ presentations, ...p }) => {
+      const cost = costOf(p)
+      return {
+        ...p, cost, categoria: catName(p.category_id),
+        presentaciones: (presentations || []).map((x) => ({
+          ...x,
+          costo: cost == null ? null : r2(cost * x.quantity),
+          ganancia: cost == null ? null : r2(x.price - cost * x.quantity),
+          margen_pct: cost == null || !x.price ? null : r2((x.price - cost * x.quantity) / x.price * 100),
+          recargo_pct: !cost ? null : r2((x.price / (cost * x.quantity) - 1) * 100),
+        })),
+      }
+    }),
+    movimientos_stock: db.stock_movements,
+    historial_precios: db.price_history,
+    historial_costos: db.cost_history,
+    pedidos: db.orders,
+    demanda_sin_stock: db.stock_demand,
+    usuarios: db.profiles.map((u) => ({ email: u.email, permiso: u.role, creado: u.created_at })),
+    autorizados_sin_cuenta: [],
+  })
+}
+export async function backupStatus() {
+  return wait({ active: false, demo: true })
+}
+export async function newBackupKey() {
+  throw new Error('La copia automática a Google Drive funciona solo con la base real (Supabase), no en el modo demo.')
+}
+export async function disableBackupKey() {}
+
 export function resetDemo() {
   localStorage.removeItem(KEY)
 }

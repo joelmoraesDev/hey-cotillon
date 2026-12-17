@@ -792,3 +792,115 @@ drop policy if exists "imagenes staff update" on storage.objects;
 create policy "imagenes staff update" on storage.objects for update using (bucket_id = 'productos' and public.is_staff());
 drop policy if exists "imagenes staff delete" on storage.objects;
 create policy "imagenes staff delete" on storage.objects for delete using (bucket_id = 'productos' and public.is_staff());
+
+-- ---------- Backup ----------
+-- 1) Botón "Descargar backup" en Configuración (solo el dueño): export_backup()
+-- 2) Copia semanal a Google Drive: un script de Google (Apps Script) en la cuenta de quien la activa
+--    llama a export_backup_auto(clave). La clave se genera desde el panel; generar una nueva anula la anterior,
+--    así se puede pasar la copia a otra cuenta de Drive (por ejemplo, al ceder la tienda).
+create table if not exists public.backup_config (
+  id int primary key default 1 check (id = 1),
+  key_hash text,                 -- sha256 de la clave (la clave en sí no se guarda)
+  key_created_at timestamptz,
+  key_created_by text,
+  drive_account text,            -- cuenta de Google que hizo la última copia automática
+  last_auto_backup_at timestamptz
+);
+insert into public.backup_config (id) values (1) on conflict (id) do nothing;
+alter table public.backup_config enable row level security;
+-- Sin políticas y sin permisos: solo se lee desde las funciones de abajo
+revoke all on public.backup_config from anon, authenticated;
+
+-- Foto completa de los datos del negocio (sin imágenes; incluye el link de cada imagen)
+create or replace function public.backup_snapshot()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'formato', 'hey-cotillon-backup',
+    'version', 1,
+    'generado', now(),
+    'configuracion', (select to_jsonb(s) from settings s where s.id = 1),
+    'categorias', coalesce((select jsonb_agg(to_jsonb(c) order by c.sort_order, c.name) from categories c), '[]'::jsonb),
+    'productos', coalesce((
+      select jsonb_agg(
+        to_jsonb(p) || jsonb_build_object(
+          'categoria', (select c.name from categories c where c.id = p.category_id),
+          'presentaciones', coalesce((
+            select jsonb_agg(
+              to_jsonb(x) || jsonb_build_object(
+                'costo', round(p.cost * x.quantity, 2),
+                'ganancia', round(x.price - p.cost * x.quantity, 2),
+                'margen_pct', case when x.price > 0 then round((x.price - p.cost * x.quantity) / x.price * 100, 2) end,
+                'recargo_pct', case when p.cost > 0 then round((x.price / (p.cost * x.quantity) - 1) * 100, 2) end
+              ) order by x.quantity, x.sort_order, x.id)
+            from product_presentations x where x.product_id = p.id), '[]'::jsonb)
+        ) order by p.id)
+      from products p), '[]'::jsonb),
+    'movimientos_stock', coalesce((select jsonb_agg(to_jsonb(m) order by m.id) from stock_movements m), '[]'::jsonb),
+    'historial_precios', coalesce((select jsonb_agg(to_jsonb(h) order by h.id) from price_history h), '[]'::jsonb),
+    'historial_costos', coalesce((select jsonb_agg(to_jsonb(h) order by h.id) from cost_history h), '[]'::jsonb),
+    'pedidos', coalesce((select jsonb_agg(to_jsonb(o) order by o.id) from orders o), '[]'::jsonb),
+    'demanda_sin_stock', coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from stock_demand d), '[]'::jsonb),
+    'usuarios', coalesce((select jsonb_agg(jsonb_build_object('email', u.email, 'permiso', u.role, 'creado', u.created_at) order by u.created_at) from profiles u), '[]'::jsonb),
+    'autorizados_sin_cuenta', coalesce((select jsonb_agg(to_jsonb(i) order by i.created_at) from staff_invites i), '[]'::jsonb)
+  );
+$$;
+
+create or replace function public.export_backup()
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Solo el dueño puede descargar el backup'; end if;
+  return public.backup_snapshot();
+end $$;
+
+create or replace function public.export_backup_auto(p_key text, p_account text default '')
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_hash text;
+begin
+  select key_hash into v_hash from backup_config where id = 1;
+  if v_hash is null or p_key is null or encode(sha256(convert_to(p_key, 'UTF8')), 'hex') <> v_hash then
+    raise exception 'Clave de backup inválida: generá el código de nuevo desde Configuración';
+  end if;
+  update backup_config set last_auto_backup_at = now(), drive_account = nullif(left(coalesce(p_account, ''), 200), '') where id = 1;
+  return public.backup_snapshot();
+end $$;
+
+-- Genera una clave nueva (y anula la anterior). Se muestra una sola vez, dentro del código para Google Drive.
+create or replace function public.new_backup_key()
+returns text language plpgsql security definer set search_path = public as $$
+declare v_key text;
+begin
+  if not public.is_admin() then raise exception 'Solo el dueño puede configurar el backup'; end if;
+  v_key := 'hcb_' || replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
+  update backup_config set key_hash = encode(sha256(convert_to(v_key, 'UTF8')), 'hex'),
+    key_created_at = now(), key_created_by = public.current_actor(), drive_account = null, last_auto_backup_at = null
+  where id = 1;
+  return v_key;
+end $$;
+
+-- Desactiva la copia automática (el script deja de poder leer los datos)
+create or replace function public.disable_backup_key()
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Solo el dueño puede configurar el backup'; end if;
+  update backup_config set key_hash = null, key_created_at = null, key_created_by = null, drive_account = null, last_auto_backup_at = null where id = 1;
+end $$;
+
+create or replace function public.backup_status()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Solo el dueño puede ver el backup'; end if;
+  return (select jsonb_build_object('active', key_hash is not null, 'key_created_at', key_created_at, 'key_created_by', key_created_by,
+    'drive_account', drive_account, 'last_auto_backup_at', last_auto_backup_at) from backup_config where id = 1);
+end $$;
+
+revoke execute on function public.backup_snapshot() from public, anon, authenticated;
+revoke execute on function public.export_backup() from public, anon;
+grant execute on function public.export_backup() to authenticated;
+revoke execute on function public.export_backup_auto(text, text) from public;
+grant execute on function public.export_backup_auto(text, text) to anon, authenticated;
+revoke execute on function public.new_backup_key() from public, anon;
+grant execute on function public.new_backup_key() to authenticated;
+revoke execute on function public.disable_backup_key() from public, anon;
+grant execute on function public.disable_backup_key() to authenticated;
+revoke execute on function public.backup_status() from public, anon;
+grant execute on function public.backup_status() to authenticated;

@@ -27,7 +27,7 @@ Para **Hey Cotillón!** Hecho con **React (Vite)** + **Supabase** (base de datos
 - **Sin stock**: registro de cada vez que un cliente quiso más unidades de las que había o consultó por un producto agotado (sin datos personales), con ranking y gráfico de lo que más faltó. También aparece en Estadísticas como "ventas perdidas".
 - **Historial**: trazabilidad de cada cambio de stock, de precio (por presentación) y de costo, con fecha y usuario.
 - **Categorías**: crear, renombrar, ordenar, ocultar.
-- **Configuración** (solo el dueño): nombre de la tienda, número de WhatsApp y permisos de usuarios.
+- **Configuración** (solo el dueño): nombre de la tienda, número de WhatsApp, permisos de usuarios y **copias de seguridad**.
 
 ## Probarlo ya (modo demo)
 
@@ -72,6 +72,16 @@ Cuando se agregan funciones nuevas, la base se actualiza volviendo a correr **to
 **Primero el SQL y después la web nueva**: la web nueva necesita las tablas nuevas.
 
 Con la actualización de presentaciones y costos, cada producto existente queda con una presentación "Unidad" a su precio actual y sin costo cargado. Las ventas anteriores no tienen costo, así que no entran en la ganancia (Estadísticas lo avisa).
+
+## Copias de seguridad
+
+En **Configuración** → *Copias de seguridad* (solo el dueño):
+
+- **Descargar backup**: baja un archivo `.json` con todos los datos del negocio (productos con presentaciones, costos, precios, márgenes y recargos, categorías, stock y movimientos, historial de precios y costos, pedidos, faltantes, usuarios y configuración). No incluye las imágenes, pero sí el link de cada una.
+- **Copia automática a Google Drive**: todos los lunes a las 3 AM guarda en la carpeta *Backups Hey Cotillón* una subcarpeta con la fecha (ej. `2026-12-21`) con el archivo de datos y las imágenes de los productos. Se guardan las últimas 8 semanas; las más viejas van a la papelera de Drive.
+  - Para activarla: *Activar en Google Drive* → el panel muestra un código → se pega en [script.google.com/create](https://script.google.com/create) con la cuenta de Google donde se quieren las copias → se ejecuta `instalar` y se da permiso una vez.
+  - **Las copias van al Drive de la cuenta que la activa.** Para pasarlas a otra cuenta (por ejemplo, al ceder la tienda): *Conectar otra cuenta de Drive* y repetir los pasos con la cuenta nueva. La anterior deja de recibir copias al instante (conviene borrar su script en script.google.com para que no mande avisos de error).
+  - El panel muestra en qué cuenta está activa y cuándo fue la última copia. Si un lunes falla, Google le manda un email al dueño de esa cuenta.
 
 ## Cómo se registran las ventas
 

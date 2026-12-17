@@ -331,3 +331,7 @@ main.container:has(.wa-fab) { padding-bottom: 96px; }
   .wa-fab { padding: 13px; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
   .wa-fab-text { display: none; }
 }
+
+/* Copias de seguridad */
+.steps { margin: 0 0 8px; padding-left: 20px; display: grid; gap: 6px; line-height: 1.45; }
+textarea.code { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem; white-space: pre; resize: vertical; }
